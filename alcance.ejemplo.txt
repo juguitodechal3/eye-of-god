@@ -1,0 +1,17 @@
+# Copia este fichero, cámbialo y escanea con:  eyeofgod escanear mi-alcance.txt
+# Lo que no esté aquí no se toca. Las líneas con «!» quitan cosas y siempre ganan.
+
+@programa: Acme
+@autorizacion: https://acme.example/recompensas     # de dónde sale tu permiso; sin esta línea solo funciona --pasivo
+@cabecera: X-Bug-Bounty: tu-usuario                 # va en todas las peticiones a sitios del alcance
+@ritmo: 5                                           # máximo de peticiones por segundo a cada host
+
+acme.example                          # este dominio, sin sus subdominios
+*.acme.example                        # todos sus subdominios; además hace que se busquen
+api.acme-socios.example:8443          # solo ese puerto
+https://beta.acme.test/app            # solo esa ruta y lo que cuelgue de ella
+198.51.100.0/25                       # un rango de IP, como mucho un /20
+
+!pagos.acme.example                   # fuera, aunque *.acme.example lo incluya
+!*.legado.acme.example
+!https://acme.example/cuenta/borrar   # fuera solo esta ruta

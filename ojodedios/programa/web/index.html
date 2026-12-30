@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Eye of God</title>
+<link rel="icon" href="/icono.svg">
+<link rel="stylesheet" href="/tema.css">
+<link rel="stylesheet" href="/programa.css">
+<script src="/dioses.js" defer></script>
+<script src="/arte.js" defer></script>
+<script src="/sonido.js" defer></script>
+<script src="/charla.js" defer></script>
+<script src="/panel.js" defer></script>
+<script src="/programa.js" defer></script>
+</head>
+<body data-vista="inicio">
+<div id="escena">
+  <div id="figura">
+    <canvas id="ojo" role="img" aria-label="Retrato de Zeus, hecho de letras y con un solo ojo vivo"></canvas>
+    <p id="cartela" aria-hidden="true"><b></b><span></span></p>
+  </div>
+  <section id="charla" class="mira" aria-labelledby="quien-habla" aria-busy="false" hidden>
+    <h2 id="quien-habla">Zeus</h2>
+    <ul id="dicho" tabindex="0" aria-live="polite" aria-labelledby="quien-habla" hidden></ul>
+    <form id="preguntar" autocomplete="off">
+      <input id="pregunta" type="text" maxlength="2000" placeholder="¿Por dónde empiezo?" aria-label="Pregúntale algo" enterkeyhint="send">
+      <button id="mandar" type="submit">Preguntar</button>
+      <button id="callar" type="button" hidden>Callar</button>
+    </form>
+    <p id="adonde" hidden></p>
+  </section>
+</div>
+<div id="entrada" aria-hidden="true" hidden>
+  <ul id="arranque"></ul>
+  <p id="lema">Todo lo ve. Solo mira donde tienes permiso.</p>
+  <p id="memoria"></p>
+</div>
+<main>
+<header id="cabecera">
+<a id="marca" class="marca" href="/" aria-label="Eye of God, ir al inicio"><pre aria-hidden="true">█▀▀ █ █ █▀▀   █▀█ █▀▀   █▀▀ █▀█ █▀▄
+█▀▀ ▀█▀ █▀▀   █ █ █▀▀   █ █ █ █ █ █
+▀▀▀  ▀  ▀▀▀   ▀▀▀ ▀     ▀▀▀ ▀▀▀ ▀▀ </pre></a>
+<button id="ir-a-personalizar" type="button" aria-keyshortcuts="Control+,">Personalizar</button>
+</header>
+<p id="averia" class="fallo" role="alert"></p>
+
+<section id="inicio" aria-label="Escaneo nuevo">
+<form id="pedido" novalidate autocomplete="off">
+  <h1 id="titulo-inicio" tabindex="-1"><label for="objetivo">¿Qué quieres mirar?</label></h1>
+  <p id="presenta"><span id="quien">Zeus</span> le da la vuelta entera, sin forzar nada, y te deja un informe: qué falla, por dónde empezar y por qué.</p>
+  <input id="objetivo" name="objetivo" type="text" placeholder="Una IP o un dominio" aria-describedby="explica error-objetivo" spellcheck="false" autocapitalize="none" enterkeyhint="go">
+  <p id="error-objetivo" class="fallo" role="alert"></p>
+  <div id="explica" aria-live="polite"><p>Vale 10.129.13.43, acme.com, 10.0.0.0/24 o varios a la vez, separados por espacios.</p></div>
+  <p id="hay-otro" class="destacado" hidden>Hay un escaneo en marcha. El nuevo esperará su turno. <button id="ir-al-vivo" type="button">Verlo</button></p>
+  <fieldset id="parte" class="opciones" hidden>
+    <legend class="oculto">Qué parte del dominio</legend>
+    <label><input type="radio" name="subdominios" value="no" checked><span id="parte-solo">Solo ese dominio</span></label>
+    <label><input type="radio" name="subdominios" value="si"><span id="parte-todo">También todos sus subdominios</span></label>
+  </fieldset>
+
+  <fieldset class="opciones dos">
+    <legend>¿Por qué puedes mirarlo?</legend>
+    <label><input type="radio" name="permiso" value="laboratorio"><span>Es un laboratorio <small>Hack The Box, TryHackMe</small></span></label>
+    <label><input type="radio" name="permiso" value="mio"><span>Es mío <small>Tu equipo, tu red o tu web</small></span></label>
+    <label><input type="radio" name="permiso" value="recompensas" data-pide="Dirección del programa" data-ejemplo="https://hackerone.com/acme"><span>Da recompensas <small>HackerOne, Bugcrowd</small></span></label>
+    <label><input type="radio" name="permiso" value="encargo" data-pide="¿Quién te lo ha encargado?" data-ejemplo="Acme, S. A."><span>Me lo han encargado <small>Un cliente o tu empresa</small></span></label>
+  </fieldset>
+  <p id="error-permiso" class="fallo" role="alert"></p>
+  <label id="detalle-caja" class="campo" hidden><span id="detalle-que"></span><input id="detalle" name="detalle" type="text" spellcheck="false" aria-describedby="error-detalle"></label>
+  <p id="error-detalle" class="fallo" role="alert"></p>
+  <button id="traer" type="button" hidden>Traer sus objetivos</button>
+  <div id="traido" aria-live="polite" hidden></div>
+  <p id="error-leido" class="fallo" role="alert"></p>
+
+  <fieldset class="opciones tres">
+    <legend>¿Hasta dónde?</legend>
+    <label><input type="radio" name="modo" value="pasivo"><span>Pasivo <small>Solo fuentes públicas, sin tocarlo.</small></span></label>
+    <label><input type="radio" name="modo" value="normal" checked><span>Normal <small>Puertos, sitios web y fallos.</small></span></label>
+    <label><input type="radio" name="modo" value="profundo"><span>Profundo <small>Mucho más a fondo. Puede tardar horas.</small></span></label>
+  </fieldset>
+  <p id="error-modo" class="fallo" role="alert"></p>
+
+  <details id="mas">
+    <summary>Más opciones</summary>
+    <fieldset class="opciones dos">
+      <legend>¿Qué más puede hacer?</legend>
+      <label><input type="checkbox" name="puertos"><span>Mirar todos los puertos <small>Los 65 535 de cada equipo. Tarda más.</small></span></label>
+      <label><input type="checkbox" name="formularios"><span>Rellenar formularios <small>Puede dejar mensajes de prueba en el sitio.</small></span></label>
+      <label><input type="checkbox" name="tocar" aria-describedby="error-tocar"><span>Probar a cambiar cosas <small>Sube ficheros y escribe en carpetas. Solo en un laboratorio o en lo tuyo.</small></span></label>
+      <label><input type="checkbox" name="entrar"><span>Entrar con tu cuenta <small>Mira lo que solo se ve dentro. Las claves no se guardan.</small></span></label>
+    </fieldset>
+    <p id="error-tocar" class="fallo" role="alert"></p>
+    <fieldset id="cuentas" aria-describedby="error-cuentas" hidden>
+      <legend class="oculto">Tus cuentas</legend>
+      <ol id="lista-cuentas"></ol>
+      <p>Con dos cuentas mira también si una llega a lo de la otra.</p>
+      <button id="otra-cuenta" type="button">Añadir otra cuenta</button>
+    </fieldset>
+    <p id="error-cuentas" class="fallo" role="alert"></p>
+    <label class="campo"><span>No tocar</span><input name="evitar" type="text" placeholder="pagos.acme.com, acme.com/salir" spellcheck="false" aria-describedby="error-evitar"></label>
+    <p id="error-evitar" class="fallo" role="alert"></p>
+    <label class="campo"><span>Cabecera que te identifica</span><input name="cabecera" type="text" placeholder="X-Bug-Bounty: tu-usuario" spellcheck="false" aria-describedby="error-cabecera"></label>
+    <p id="error-cabecera" class="fallo" role="alert"></p>
+    <label class="campo"><span>Peticiones por segundo</span><input id="ritmo" name="ritmo" type="text" inputmode="decimal" placeholder="10" aria-describedby="error-ritmo"></label>
+    <p id="error-ritmo" class="fallo" role="alert"></p>
+    <label class="campo"><span>Nombre del escaneo</span><input name="nombre" type="text" placeholder="Acme" aria-describedby="error-nombre"></label>
+    <p id="error-nombre" class="fallo" role="alert"></p>
+  </details>
+  <div class="lanzar"><button id="escanear" class="principal" type="submit">Escanear</button></div>
+</form>
+
+<section id="anteriores" aria-labelledby="titulo-anteriores" hidden>
+  <h2 id="titulo-anteriores">Escaneos anteriores</h2>
+  <ul id="lista-anteriores"></ul>
+</section>
+</section>
+
+<section id="vivo" aria-labelledby="titulo-vivo" hidden>
+  <h1 id="titulo-vivo" tabindex="-1"></h1>
+  <p id="que-es"></p>
+  <div id="ahora">
+    <p><b id="ahora-fase"></b><span id="ahora-cual"></span></p>
+    <div id="barra" aria-hidden="true"><span></span></div>
+    <p id="ahora-que"></p>
+  </div>
+  <p id="resumen" hidden></p>
+  <p id="aviso" class="destacado" hidden></p>
+  <p id="lleva"><b id="reloj">0:00</b> <span id="trafico"></span> <span id="encontrado"></span></p>
+  <ul id="severidades" class="recuento"></ul>
+  <div class="acciones">
+    <button id="parar" type="button">Parar y guardar</button>
+    <button id="ver-informe" class="principal" type="button" hidden>Ver el informe</button>
+    <button id="seguir" type="button" hidden>Seguir donde se quedó</button>
+    <button id="repetir" type="button" hidden>Repetir el escaneo</button>
+    <button id="seguir-cola" type="button" hidden>Seguir con la cola</button>
+    <button id="otro" type="button">Mirar otro objetivo</button>
+  </div>
+  <p id="sin-nombre" class="destacado" hidden><span id="sin-nombre-que"></span> <button id="apuntar-ya" type="button">Añadirlo</button></p>
+  <p id="novedades" class="oculto" aria-live="polite"></p>
+  <section id="acabados" aria-labelledby="titulo-acabados" hidden>
+    <h2 id="titulo-acabados">Ya han acabado</h2>
+    <ol id="lista-acabados"></ol>
+  </section>
+  <section id="cola" aria-labelledby="titulo-cola" hidden>
+    <h2 id="titulo-cola">En la cola</h2>
+    <p id="cola-aviso" class="destacado" hidden></p>
+    <ol id="lista-cola"></ol>
+  </section>
+  <section id="hallazgos" aria-labelledby="titulo-hallazgos" hidden>
+    <h2 id="titulo-hallazgos">Hallazgos</h2>
+    <ul id="lista-hallazgos"></ul>
+    <p id="mas-hallazgos" hidden>Aquí no caben todos. En el informe sí.</p>
+  </section>
+  <section id="empezar" aria-labelledby="titulo-empezar" hidden>
+    <h2 id="titulo-empezar">Por dónde empezar</h2>
+    <ol id="fichas" class="miras"></ol>
+  </section>
+  <section aria-labelledby="titulo-fases">
+    <h2 id="titulo-fases">Fases</h2>
+    <ol id="fases"></ol>
+  </section>
+  <section id="notas" aria-labelledby="titulo-notas" hidden>
+    <h2 id="titulo-notas">Lo que quedó sin comprobar</h2>
+    <ul id="lista-notas"></ul>
+  </section>
+</section>
+
+<section id="informe" aria-labelledby="titulo-informe" hidden>
+  <div class="barra">
+    <button id="volver" type="button">Volver</button>
+    <h1 id="titulo-informe" tabindex="-1"></h1>
+    <button id="repasar" type="button" aria-expanded="false" aria-controls="panel">Repasar</button>
+    <button id="hablar" type="button" aria-pressed="false">Hablar con Zeus</button>
+    <button id="abrir-informe" type="button">Abrir en el navegador</button>
+    <button id="abrir-carpeta" type="button">Abrir la carpeta</button>
+  </div>
+  <div id="hoja">
+    <iframe id="pagina" title="Informe" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>
+    <section id="panel" aria-label="Repasar" hidden>
+      <div role="tablist" aria-label="Repasar">
+        <button id="ficha-fallos" type="button" role="tab" aria-controls="apartado" data-cual="fallos">Fallos</button>
+        <button id="ficha-cambios" type="button" role="tab" aria-controls="apartado" data-cual="cambios">Cambios</button>
+        <button id="ficha-nombres" type="button" role="tab" aria-controls="apartado" data-cual="nombres">Nombres</button>
+        <button id="ficha-vigilar" type="button" role="tab" aria-controls="apartado" data-cual="vigilar">Vigilar</button>
+      </div>
+      <div id="apartado" role="tabpanel" tabindex="0"></div>
+    </section>
+  </div>
+</section>
+
+<section id="personalizar" aria-labelledby="titulo-personalizar" hidden>
+<form id="gustos" autocomplete="off">
+  <h1 id="titulo-personalizar" tabindex="-1">¿Quién mira por ti?</h1>
+  <p id="donde-sale">Lo verás aquí, en la intro, en los informes y en la terminal. Cada uno trae sus colores, su música y su golpe.</p>
+  <fieldset id="panteon">
+    <legend class="oculto">Quién mira</legend>
+  </fieldset>
+
+  <fieldset id="paletas" class="opciones muchas">
+    <legend>¿Con qué colores?</legend>
+  </fieldset>
+
+  <fieldset class="opciones tres">
+    <legend>¿Con qué letras?</legend>
+    <label><input type="radio" name="letras" value="codigo"><span>Código <small>a#%8W@~+*</small></span></label>
+    <label><input type="radio" name="letras" value="griego"><span>Griego <small>αεπξψΩΦτλ</small></span></label>
+    <label><input type="radio" name="letras" value="binario"><span>Binario <small>011010011</small></span></label>
+  </fieldset>
+
+  <fieldset class="opciones tres">
+    <legend>¿Cuánta tormenta?</legend>
+    <label><input type="radio" name="tormenta" value="calma"><span>En calma <small>Apenas se mueve.</small></span></label>
+    <label><input type="radio" name="tormenta" value="normal"><span>Normal <small>Un golpe de vez en cuando.</small></span></label>
+    <label><input type="radio" name="tormenta" value="desatada"><span>Desatada <small>Un golpe cada pocos segundos.</small></span></label>
+  </fieldset>
+
+  <fieldset class="opciones dos">
+    <legend>¿Qué quieres oír?</legend>
+    <label><input type="checkbox" name="musica"><span>Música <small>La de cada dios, en la intro.</small></span></label>
+    <label><input type="checkbox" name="truenos"><span>Truenos <small>Al abrir, al cambiar y con un fallo crítico.</small></span></label>
+    <label><input type="checkbox" name="avisos"><span>Avisos <small>Un trueno por hallazgo.</small></span></label>
+    <label><input type="checkbox" name="silencio"><span>Nada <small>Todo en silencio.</small></span></label>
+    <label id="volumen" class="campo"><span>Volumen</span><input type="range" name="volumen" min="0" max="100" step="5"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>¿Qué quieres que diga?</legend>
+    <label class="campo"><span>Frase de la intro</span><input type="text" name="lema" maxlength="90"></label>
+    <label class="campo"><span>Palabra que gira en el halo</span><input type="text" name="halo" maxlength="40" placeholder="eyeofgod" spellcheck="false" autocapitalize="none"></label>
+  </fieldset>
+
+  <fieldset class="opciones dos">
+    <legend>¿Quién piensa lo que dice?</legend>
+    <label><input type="radio" name="voz" value="reglas"><span>Nadie <small>Son frases hechas.</small></span></label>
+    <label><input type="radio" name="voz" value="claude"><span>Claude <small>El programa, con tu cuenta.</small></span></label>
+    <label><input type="radio" name="voz" value="api"><span>Claude con clave <small>La API, que se paga aparte.</small></span></label>
+    <label><input type="radio" name="voz" value="ollama"><span>Ollama <small>Una IA en este equipo.</small></span></label>
+    <label><input type="radio" name="voz" value="nada"><span>Que no hable</span></label>
+    <p id="llega" aria-live="polite"></p>
+    <p id="falta" class="destacado" hidden></p>
+    <label id="modelo-caja" class="campo" hidden><span>Modelo</span><input type="text" name="modelo" maxlength="80" placeholder="El suyo de siempre" spellcheck="false" autocapitalize="none"></label>
+  </fieldset>
+
+  <fieldset class="opciones">
+    <legend>¿Y al abrir?</legend>
+    <label><input type="checkbox" name="intro"><span>Enseñar la intro</span></label>
+  </fieldset>
+  <p id="sin-intro" class="destacado" hidden>Tu escritorio tiene quitadas las animaciones. Por eso no hay intro y el dibujo está quieto.</p>
+  <button id="como-venia" type="button">Dejarlo todo como venía</button>
+  <div class="lanzar"><button id="ver-intro" class="principal" type="submit">Ver la intro</button><button id="dejar-de-personalizar" type="button">Volver</button></div>
+</form>
+</section>
+</main>
+</body>
+</html>

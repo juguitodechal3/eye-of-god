@@ -1,0 +1,14 @@
+www www2 web portal app apps api api2 apis api-dev api-test gateway gw backend back front frontend static cdn assets img images media files file upload uploads download downloads docs doc wiki kb help ayuda support soporte status estado
+dev develop development desarrollo dev1 dev2 staging stage stg pre preprod pre-prod preproduccion pruebas prueba test test1 test2 testing qa uat sandbox demo beta alpha canary lab labs poc prod production produccion live old viejo new nuevo legacy backup backups bak copia tmp temp
+admin administrator administracion adm panel cpanel whm plesk webmin dashboard console consola manage manager management gestion control cms backoffice intranet extranet interno internal int corp corporativo office oficina empleados rrhh hr staff partners partner proveedores clientes cliente customer customers
+mail mail2 correo webmail smtp imap pop pop3 mx mx1 mx2 email exchange owa autodiscover autoconfig lyncdiscover sip meet newsletter boletin lists
+auth sso login acceso accounts account cuenta cuentas id identity identidad oauth keycloak okta adfs ldap ad directory secure segura vault secrets
+vpn vpn1 vpn2 remote remoto acceso-remoto gateway1 fw firewall proxy ssh sftp ftp ftp2 bastion jump rdp citrix ns ns1 ns2 ns3 dns dns1 dns2 router
+git gitlab github gitea bitbucket svn repo repos registry docker harbor nexus artifactory jenkins ci cd build builds argocd sonar sonarqube jira confluence redmine trello k8s kube kubernetes rancher openshift swarm portainer consul nomad traefik
+db db1 db2 database mysql postgres pgsql mssql sql oracle mongo mongodb redis cache memcached elastic elasticsearch es kibana logstash logs log graylog splunk solr kafka zookeeper rabbitmq mq queue
+grafana prometheus metrics monitor monitoring nagios zabbix cacti sentry uptime apm trace tracing health phpmyadmin pma adminer
+shop store tienda ecommerce cart checkout pay pagos payment payments pasarela billing facturacion facturas invoice orders pedidos catalogo catalog blog news noticias prensa press forum foro community comunidad events eventos jobs empleo careers
+m mobile movil wap ios android ws websocket socket stream streaming video videos live1 chat bot graphql rest soap rpc service services servicios svc webhook webhooks callback
+crm erp sap salesforce reports reportes report informes analytics bi data datos bigdata ml ai ia search buscar busqueda maps mapas geo gis survey encuestas forms formularios tickets ticket helpdesk servicedesk training formacion academy campus moodle aula elearning
+s3 storage almacenamiento bucket cloud nube aws azure gcp server server1 servidor srv srv1 srv2 host host1 node node1 vm vps web1 web2 web3 app1 app2 lb lb1 origin edge
+es mx ar co cl pe us uk eu latam global region sede madrid mexico bogota lima

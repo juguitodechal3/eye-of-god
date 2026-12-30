@@ -1,0 +1,11 @@
+# Caché de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Resultados de escaneos y datos locales
+resultados/
+gustos.json
+htb-*.txt
+*.tmp
+.env

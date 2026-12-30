@@ -1,0 +1,857 @@
+"use strict";
+/* El dibujo del programa: un dios, con un solo ojo vivo, dentro de un halo que cuenta el escaneo. Todo son letras.
+
+   Se esculpe una vez (dioses.js) y queda hecho una nube de puntos. Girarlos y darles luz cuesta un milisegundo: por eso se
+   mueve al paso de la pantalla y no a saltos. */
+const Arte = (() => {
+  const ALFABETO = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("") + "αβγδεζηθικλμνξπρσςτυφχψωΓΔΘΛΞΠΣΦΨΩ"; // cada letra es su puesto aquí, más 32
+  const codigos = (texto) => Uint8Array.from(texto, (l) => ALFABETO.indexOf(l) + 32);
+  /* Lo que escriba cualquiera, con las letras que hay: sin acentos, y las griegas que son como las nuestras, con las nuestras. */
+  const GRIEGAS = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", LATINAS = "ABEZHIKMNOPTYXo";
+  let escrito = "", cifrado = null;
+  const cifrar = (texto) => {
+    if (texto !== escrito) [escrito, cifrado] = [texto, codigos(texto.normalize("NFD").replace(/\p{M}/gu, "").replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο]/g, (l) => LATINAS[GRIEGAS.indexOf(l)]))];
+    return cifrado;
+  };
+  /* Con qué se dibuja, de menos a más tinta (medida en JetBrains Mono). Con unos y ceros casi todo lo cuenta el brillo. */
+  const TONOS = { codigo: codigos(" .,:~+*xsoa#%8W@"), griego: codigos(" .,:~+ιτλεαπξψΩΦ"), binario: codigos(" .,:::0000000000") };
+  const HEBRAS = codigos("|//~~--~~\\\\|"); // un trazo cada 15 grados, según hacia dónde apunta
+  const { sqrt, abs, min, max, floor, round, sin, cos, atan2, exp, PI } = Math;
+  const entre = (x, a, b) => min(b, max(a, x));
+  const suave = (x) => { x = entre(x, 0, 1); return x * x * (3 - 2 * x); };
+  const resto = (x, n) => x - floor(x / n) * n;
+  const mezcla = (a, b, k) => a + (b - a) * k;
+  const ruido = (a, b = 0) => {
+    const n = sin(a * 127.1 + b * 311.7) * 43758.5453;
+    return n - floor(n);
+  };
+
+  // ---- la nube: lo esculpido, hecho puntos ----
+
+  const unitario = (v) => { const largo = Math.hypot(...v) || 1; return v.map((c) => c / largo); };
+  const ALTURA = 2.12; // lo que mide la figura en las unidades de la escultura
+  const DATOS = 11; // de cada punto: sitio (3), hacia dónde mira (3), hacia dónde va su mechón (3), claridad y materia
+  const DESDE = [[0, 0], [-0.62, 0], [0.62, 0], [0, 0.42], [0, -0.42]]; // giro y cabeceo de cada vista: entre todas no quedan huecos
+  const DETALLE = 124; // filas por vista, el doble de las que ocupa en pantalla
+
+  /* Se para tras cada fila: así esculpir se reparte y no se nota. Con `fino` por debajo de 1 salen menos mechones y más gordos. */
+  function* tallar(cual = "zeus", fino = 1) {
+    const { piezas, materia, ojo, clima, golpe, fondo = 0.95, pose = 0, vistas = [] } = Dioses[cual], figura = Dioses.reunir(piezas);
+    const filas = DETALLE, columnas = round(filas * 0.86), escala = ALTURA / filas, e = 0.012;
+    const puntos = [], visto = new Uint8Array(columnas * filas);
+    for (const [giro, cabeceo] of [...DESDE, ...vistas]) {
+      const cg = cos(giro), sg = sin(giro), cc = cos(cabeceo), sc = sin(cabeceo);
+      const ix = -cc * sg, iy = -sc, iz = cc * cg; // de la figura a quien mira
+      visto.fill(0);
+      for (let i = 0; i < puntos.length; i += DATOS) { // lo que ya se ve bien desde aquí no se mide otra vez
+        if (puntos[i + 3] * ix + puntos[i + 4] * iy + puntos[i + 5] * iz < 0.45) continue;
+        const hondo = puntos[i + 2] * cg - puntos[i] * sg;
+        const c = floor((puntos[i] * cg + puntos[i + 2] * sg) / escala + columnas / 2), f = floor(filas / 2 - (puntos[i + 1] * cc + hondo * sc) / escala);
+        if (c >= 0 && f >= 0 && c < columnas && f < filas) visto[f * columnas + c] = 1;
+      }
+      for (let f = 0; f < filas; f++) {
+        Dioses.afinar(fino);
+        for (let c = 0; c < columnas; c++) {
+          const x = (c + 0.5 - columnas / 2) * escala, y = (filas / 2 - f - 0.5) * escala;
+          if (visto[f * columnas + c] || x * x + y * y > 1.21) continue;
+          const ox = x * cg - y * sc * sg, oy = y * cc, oz = x * sg + y * sc * cg;
+          let z = fondo, d = 1;
+          for (let n = 0; n < 56 && z > -0.45 && d >= 0.006; n++) {
+            d = figura(ox + z * ix, oy + z * iy, oz + z * iz);
+            z -= d * 0.80;
+          }
+          if (d >= 0.016) continue;
+          const px = ox + z * ix, py = oy + z * iy, pz = oz + z * iz;
+          if (px * px + py * py > 1.17) continue; // no se sale del halo
+          const cerca = piezas.map((p) => p.mide(px, py, pz)), aqui = min(...cerca), k = cerca.indexOf(aqui), { mide: parte, fase, tono, materia: suya } = piezas[k];
+          const [nx, ny, nz] = unitario([parte(px + e, py, pz) - aqui, parte(px, py + e, pz) - aqui, parte(px, py, pz + e) - aqui]);
+          const aire = (lejos) => entre(figura(px + nx * lejos, py + ny * lejos, pz + nz * lejos) / lejos, 0, 1);
+          const abierto = (aire(0.10) + aire(0.34)) / 2;
+          let mechon = [0, 0, 0];
+          if (fase) { // va por la piel de la escultura, a lo largo de donde la fase no cambia
+            const p = fase(px, py), gx = fase(px + 0.01, py) - p, gy = fase(px, py + 0.01) - p;
+            mechon = unitario([-nz * gy, nz * gx, nx * gy - ny * gx]);
+          }
+          puntos.push(px, py, pz, nx, ny, nz, ...mechon, tono * (0.05 + 0.95 * abierto * abierto), materia?.(k, px, py, pz) ?? suya);
+        }
+        yield;
+      }
+    }
+    return { dios: cual, puntos: new Float32Array(puntos), ojo, pose, clima, golpe };
+  }
+  const esculpir = (cual, fino) => {
+    const obra = tallar(cual, fino);
+    for (;;) {
+      const { done, value } = obra.next();
+      if (done) return value;
+    }
+  };
+
+  // ---- composición: qué letra y qué color va en cada casilla ----
+
+  const QUE = { nada: 0, lluvia: 1, halo: 2, marca: 3, figura: 4, corona: 5, ojo: 6, rayo: 7, rotulo: 8 };
+  const LUZ = [-0.50, 0.56, 0.66], RELLENO = [0.86, -0.06, 0.26]; // de frente, color hueso; de atrás, color de tormenta
+  const HALO = 0.85, FIBRAS = 162, HILOS = 512; // el halo va de ahí a 1; en cada hilo cae una gota
+  const GRAVES = ["baja", "media", "alta", "critica"]; // si dos marcas caen en la misma fibra, se ve la peor
+  const AZAR = Array.from({ length: HILOS }, (_, i) => ruido(i, 3));
+  const GOTAS = AZAR.map((_, i) => ({ prisa: 13 + 22 * ruido(i, 5), fase: 400 * ruido(i, 7), cada: 26 + 60 * ruido(i, 11), largo: 2.5 + 6 * ruido(i, 13), fuerza: ruido(i, 17) ** 1.6 }));
+
+  /* Donde se compone una imagen: una hoja por dato, una casilla por letra. Se reutiliza, para no dejar basura que recoger a media
+     animación. Si la ventana cambia de tamaño, la nueva hereda lo que ya se veía en la `anterior`. */
+  const cuadro = (columnas, filas, forma, anterior) => { // `forma`: el ancho de una casilla entre su alto
+    const casillas = columnas * filas, hoja = (Tipo = Float32Array) => new Tipo(casillas);
+    const memoria = { tinta: hoja(Uint8Array), hebra: hoja(Uint8Array), letraVista: hoja(Uint8Array), rojoVisto: hoja(), verdeVisto: hoja(), azulVisto: hoja() };
+    if (anterior) {
+      for (const cual in memoria) {
+        for (let f = 0; f < min(filas, anterior.filas); f++) memoria[cual].set(anterior[cual].subarray(f * anterior.columnas, f * anterior.columnas + min(columnas, anterior.columnas)), f * columnas);
+      }
+    }
+    const q = {
+      columnas, filas, forma, casillas, letra: hoja(Uint8Array), que: hoja(Uint8Array), rojo: hoja(), verde: hoja(), azul: hoja(), ...memoria,
+      donde: "", lejos: hoja(), vuelta: hoja(), azar: hoja(), nubes: hoja(), energia: hoja(), pintada: hoja(Uint32Array),
+      postura: null, estatua: { letra: hoja(Uint8Array), que: hoja(Uint8Array), rojo: hoja(), verde: hoja(), azul: hoja() },
+      hondo: hoja(), cuantos: hoja(), luz: hoja(), sombra: hoja(), destello: hoja(), dos: hoja(), seno: hoja(), parte: hoja(Uint8Array),
+    };
+    const liso = (x, y) => { // ruido sin escalones
+      const c = floor(x), f = floor(y), u = suave(x - c), v = suave(y - f);
+      return mezcla(mezcla(ruido(c, f), ruido(c + 1, f), u), mezcla(ruido(c, f + 1), ruido(c + 1, f + 1), u), v);
+    };
+    for (let i = 0; i < casillas; i++) {
+      const c = i % columnas, f = floor(i / columnas), x = c * forma / 15, y = f / 9;
+      q.azar[i] = ruido(c * 1.7, f * 2.3);
+      q.nubes[i] = entre((liso(x, y) * 0.55 + liso(x * 2.3 + 7, y * 2.3) * 0.3 + liso(x * 5 + 3, y * 5) * 0.15 - 0.38) * 2.6, 0, 1);
+    }
+    return q;
+  };
+  const poner = (q, i, letra, que, color, fuerza) => {
+    q.letra[i] = letra;
+    q.que[i] = que;
+    q.rojo[i] = color[0] * fuerza;
+    q.verde[i] = color[1] * fuerza;
+    q.azul[i] = color[2] * fuerza;
+  };
+  const alumbrar = (q, i, color, fuerza) => { // luz de más sobre lo que ya hay
+    q.rojo[i] += color[0] * fuerza;
+    q.verde[i] += color[1] * fuerza;
+    q.azul[i] += color[2] * fuerza;
+  };
+  const conTinta = (cuanta) => TONOS.codigo[entre(floor(cuanta * 15) + 1, 1, 15)]; // de 0 a 1
+
+  /* El tiempo que hace alrededor de cada dios: la letra que toca en una casilla y, en `fuerza`, cuánto brilla. Todo sale de dónde está y
+     de qué hora es, sin guardar nada. */
+  const soplo = { fuerza: 0, tibio: 0 }; // `tibio`: cuánto tiene del color de sus joyas en vez del de la tormenta
+  const GRECA = ["+-------+   ", "|       |   ", "|   +---+   ", "|           ", "+-----------"]; // como sale del telar
+  const TIEMPOS = {
+    lluvia(c, f, t, forma) {
+      const gota = GOTAS[(c + floor(f * 0.54 * forma)) % HILOS], detras = resto(t * gota.prisa + gota.fase - f, gota.cada);
+      soplo.fuerza = detras > 4 * gota.largo ? 0 : (detras < 1 ? 1 : exp((1 - detras) / gota.largo)) * gota.fuerza;
+      return detras < 1.6 ? 124 : 47;
+    },
+    ascuas(c, f, t) { // suben, se mecen y se apagan; entre ellas cae ceniza
+      const hilo = (c + floor(2.6 * sin(f * 0.13 + t * 0.9 + c * 0.05)) + HILOS) % HILOS, a = GOTAS[hilo], sube = resto(t * a.prisa * 0.42 + a.fase + f, a.cada * 0.40);
+      if (sube < 1.0) { soplo.fuerza = 0.35 + 0.75 * a.fuerza; soplo.tibio = 1; return "*'.,"[floor(a.fase) % 4].charCodeAt(0); }
+      if (sube < 2.6 && a.fuerza > 0.25) { soplo.fuerza = 0.22 * a.fuerza; soplo.tibio = 1; return 46; }
+      const b = GOTAS[(c * 7 + 91) % HILOS], cae = resto(t * b.prisa * 0.16 + b.fase - f, b.cada * 0.6);
+      soplo.fuerza = cae < 1 ? 0.18 + 0.35 * b.fuerza : 0;
+      return b.fase % 3 < 1 ? 58 : 46;
+    },
+    olas(c, f, t, forma) { // la luz del sol vista desde el fondo
+      const x = c * forma, a = sin(x * 0.21 + t * 0.55 + 1.7 * sin(f * 0.17 - t * 0.31)), b = sin(f * 0.33 - x * 0.12 + t * 0.42 + 1.5 * sin(x * 0.11 + t * 0.23)), brilla = 0.55 + 0.45 * sin(x * 0.09 - f * 0.07 + t * 0.6), red = 1 - abs(a + b) * 3.4;
+      soplo.fuerza = red > 0 ? red * brilla : 0;
+      return red > 0.55 ? 126 : red > 0.25 ? 45 : 46;
+    },
+    animas(c, f, t, forma) { // jirones que suben y se retuercen
+      const x = c * forma, hilera = floor(x / 7.5), a = GOTAS[(hilera * 13 + 5) % HILOS], y = f + t * (2.2 + a.prisa * 0.10), vaiven = 2.3 * sin(y * 0.17 + a.fase) + 1.1 * sin(y * 0.41 + a.fase * 2 + t * 0.5);
+      const lejos = abs(x - (hilera + 0.5) * 7.5 - vaiven), grueso = 0.75 + 0.7 * sin(y * 0.09 + a.fase * 3), va = cos(y * 0.17 + a.fase);
+      soplo.fuerza = lejos < grueso ? (0.25 + 0.75 * a.fuerza) * (1 - lejos / grueso) ** 0.6 * entre(0.5 + 0.8 * sin(y * 0.061 + a.fase), 0, 1) : 0;
+      return va > 0.45 ? 41 : va < -0.45 ? 40 : 124;
+    },
+    telar(c, f, t, forma) { // cenefas apenas visibles; la luz las recorre como la lanzadera, una hacia cada lado
+      const banda = floor(f / 8), fila = f - banda * 8, letra = fila < 5 ? GRECA[fila].charCodeAt((c + banda * 5) % 12) : 32;
+      const va = resto((banda % 2 ? -1 : 1) * c * forma - t * (15 + 9 * AZAR[banda]) + 300 * AZAR[banda + 9], 105);
+      soplo.fuerza = letra === 32 ? 0 : 0.10 + 0.85 * exp((va - 105) * 0.055) + 0.5 * exp(-va * 0.5);
+      return letra;
+    },
+    nieve(c, f, t) {
+      for (let capa = 0; capa < 2; capa++) { // la de cerca, más gorda y más deprisa
+        const a = GOTAS[(c + floor((3.4 - capa) * sin(f * 0.07 + t * (0.5 + capa * 0.2) + capa * 2)) + floor(f * 0.22) + capa * 201 + HILOS) % HILOS], cae = resto(t * a.prisa * (0.34 - capa * 0.14) + a.fase - f, a.cada * 0.34);
+        if (cae < 1 && a.fuerza > 0.06) { soplo.fuerza = (0.45 + 0.65 * a.fuerza) * (1 - capa * 0.5); return capa ? 46 : "*.o'"[floor(a.fase) % 4].charCodeAt(0); }
+      }
+      soplo.fuerza = 0;
+      return 46;
+    },
+    arena(c, f, t) { // rachas a ras de duna
+      const a = GOTAS[(f * 3 + 17) % HILOS], b = GOTAS[(f * 5 + 301) % HILOS], racha = 0.35 + 0.65 * sin(t * 0.7 + f * 0.05) ** 2, sitio = c + 1.5 * sin(f * 0.6);
+      const uno = resto(t * a.prisa * 2.1 + a.fase - sitio, 26 + a.cada * 0.8), otro = resto(t * b.prisa * 1.2 + b.fase - sitio, 15 + b.cada * 0.5), largo = 3 + a.largo * 2.2;
+      const v = max(uno < largo ? (1 - uno / largo) * (0.35 + a.fuerza) : 0, otro < 3 ? 0.6 * (0.3 + b.fuerza) : 0) * racha;
+      soplo.fuerza = v;
+      return v > 0.62 ? 126 : v > 0.36 ? 45 : v > 0.2 ? 58 : 46;
+    },
+  };
+
+  /* Lo que rodea al dios: su tiempo, el halo con sus marcas y la onda que sale del ojo. */
+  const cielo = (q, e, tinte) => {
+    const { columnas, filas, forma, lejos, vuelta, azar, nubes } = q, { c: cx, f: cy, radio } = e.lugar, t = e.tiempo;
+    if (q.donde !== `${cx} ${cy} ${radio}`) {
+      q.donde = `${cx} ${cy} ${radio}`;
+      for (let i = 0; i < q.casillas; i++) {
+        const dx = (i % columnas + 0.5 - cx) * forma, dy = floor(i / columnas) + 0.5 - cy;
+        lejos[i] = sqrt(dx * dx + dy * dy) / radio;
+        vuelta[i] = (atan2(dx, -dy) / (2 * PI) + 1) % 1;
+      }
+    }
+    const sectores = e.sectores?.length ? e.sectores : [{ estado: "calma" }], texto = cifrar(e.texto || "eyeofgod ");
+    const { lluvia = 0, halo = 1, destello = 0, marea = 0, despejado = 0, onda, orilla = q } = e, borde = 1.02 + 0.10 * halo;
+    const hace = TIEMPOS[e.clima ?? e.nube?.clima ?? "lluvia"], marcas = new Map();
+    for (const m of e.marcas ?? []) {
+      const fibra = floor(m.lugar * FIBRAS) % FIBRAS;
+      if (!(GRAVES.indexOf(marcas.get(fibra)?.severidad) > GRAVES.indexOf(m.severidad))) marcas.set(fibra, m);
+    }
+    for (let i = 0, f = 0; f < filas; f++) {
+      for (let c = 0; c < columnas; c++, i++) {
+        const r = lejos[i];
+        if (r < HALO && !despejado && !onda) continue;
+        const v = vuelta[i], fibra = floor(v * FIBRAS), suerte = AZAR[fibra], marca = r >= HALO ? marcas.get(fibra) : undefined;
+        if (marca && r < HALO + 0.31 * (marca.crece ?? 1)) {
+          poner(q, i, 35, QUE.marca, tinte[marca.severidad], 1);
+          continue;
+        }
+        const letra = texto[resto(floor((r - HALO) * radio * 1.4 + marea * (0.4 + suerte)) + floor(suerte * 97), texto.length)];
+        const vale = letra > 32 ? letra : 0;
+        const encendido = halo >= 1 ? 1 : entre((halo * 1.25 - v) / 0.25, 0, 1); // al aparecer, se dibuja dando la vuelta
+        if (r >= HALO && r <= 1 && encendido > 0) {
+          const donde = v * sectores.length, s = sectores[floor(donde)], dentro = donde - floor(donde);
+          if (sectores.length > 1 && (dentro < 0.035 || dentro > 0.965)) continue;
+          if (s.estado === "calma") { // sin nada en marcha, una luz le da la vuelta despacio
+            const ola = resto(v - t * 0.045 + 0.06 * sin(t * 0.7 + r * 9), 1), cerca = exp(-ola * 5.5) + exp(-(1 - ola) * 26);
+            if (vale) {
+              poner(q, i, vale, QUE.halo, tinte.tormenta, encendido * (0.42 + 0.45 * suerte) * (1 - 0.5 * cerca));
+              alumbrar(q, i, tinte.iris, encendido * cerca * (0.35 + 0.65 * suerte));
+            }
+          } else if (s.estado === "hecha") { if (vale) poner(q, i, vale, QUE.halo, tinte.tinta, encendido * (0.42 + 0.50 * suerte)); }
+          else if (s.estado === "curso" && dentro < s.avance) { if (vale) poner(q, i, vale, QUE.halo, tinte.iris, encendido * (0.45 + 0.60 * suerte)); }
+          else if (s.estado === "curso") { if (vale) poner(q, i, vale, QUE.halo, tinte.iris, encendido * 0.55 * ruido(fibra, floor(t * 9))); }
+          else if (s.estado === "error") poner(q, i, 120, QUE.halo, tinte.fantasma, encendido);
+          else if (s.estado === "espera") { if (vale) poner(q, i, vale, QUE.halo, tinte.tormenta, encendido * (0.30 + 0.34 * suerte)); }
+          else if (suerte > 0.62) poner(q, i, 46, QUE.halo, tinte.tinta, encendido * 0.22); // no toca o se omitió
+          if (encendido < 1 && q.letra[i]) alumbrar(q, i, tinte.oro, 3 * encendido * (1 - encendido));
+        } else if (lluvia > 0) {
+          const velo = mezcla(suave((r - borde) / 0.22) * entre((orilla.columnas - c) / 22, 0, 1) * entre((orilla.filas - f) / 9, 0, 1), 1, despejado);
+          if (velo > 0) {
+            soplo.tibio = 0;
+            const cual = hace(c, f, t, forma), cae = soplo.fuerza * lluvia, claro = nubes[i] * (0.15 * lluvia + destello), fuerza = (cae > claro ? cae : claro) * velo;
+            if (fuerza > 0.07) {
+              poner(q, i, cae > claro ? cual : conTinta(claro * 0.8), QUE.lluvia, cae > claro && soplo.tibio ? tinte.brasa : tinte.tormenta, fuerza);
+              if (destello > 0.02) alumbrar(q, i, tinte.sombra, fuerza * destello * 0.6);
+            }
+          }
+        }
+        if (onda) {
+          const d = (r - onda.r) / 0.09, fuerza = onda.fuerza * exp(-d * d) * (0.45 + 0.55 * azar[i]);
+          if (fuerza > 0.06) {
+            if (!q.letra[i]) poner(q, i, vale || 46, QUE.lluvia, tinte.iris, 0);
+            alumbrar(q, i, tinte.iris, fuerza);
+          }
+        }
+      }
+    }
+  };
+
+  /* La nube vista desde una postura: a qué casilla va cada punto y cuánta luz le da. Los que caen juntos se reparten la casilla,
+     y así el brillo cambia poco a poco según gira. `foco` es una luz que se enciende con cada rayo. */
+  const girar = (q, { puntos: nube }, { c: cx, f: cy, alto }, giro, cabeceo, foco) => {
+    const { columnas, filas, hondo, cuantos, luz, sombra, destello, dos, seno, parte } = q;
+    hondo.fill(-9);
+    cuantos.fill(0);
+    const cg = cos(giro), sg = sin(giro), cc = cos(cabeceo), sc = sin(cabeceo), porFila = alto / ALTURA, porColumna = porFila / q.forma;
+    const [l0, l1, l2] = LUZ, [r0, r1, r2] = RELLENO, [d0, d1, d2] = foco?.desde ?? LUZ, fuerza = foco?.fuerza ?? 0, JUNTOS = 0.05;
+    for (let i = 0; i < nube.length; i += DATOS) {
+      const nx = nube[i + 3], ny = nube[i + 4], nz = nube[i + 5], nh = nz * cg - nx * sg, vz = nh * cc - ny * sc;
+      if (vz < 0.02) continue; // da la espalda
+      const px = nube[i], py = nube[i + 1], ph = nube[i + 2] * cg - px * sg, z = ph * cc - py * sc;
+      const c = floor(cx + (px * cg + nube[i + 2] * sg) * porColumna), f = floor(cy - (py * cc + ph * sc) * porFila);
+      if (c < 0 || f < 0 || c >= columnas || f >= filas) continue;
+      const k = f * columnas + c;
+      if (z < hondo[k] - JUNTOS) continue; // lo tapa otro
+      if (z > hondo[k] + JUNTOS) cuantos[k] = luz[k] = sombra[k] = destello[k] = dos[k] = seno[k] = 0;
+      if (z > hondo[k]) { hondo[k] = z; parte[k] = nube[i + 10]; }
+      const vx = nx * cg + nz * sg, vy = ny * cc + nh * sc, claro = nube[i + 9]; // la luz no gira con la cabeza
+      const directa = max(0, l0 * vx + l1 * vy + l2 * vz), detras = max(0, r0 * vx + r1 * vy + r2 * vz);
+      cuantos[k]++;
+      luz[k] += claro * (0.05 + 0.82 * directa * directa + 0.12 * directa);
+      sombra[k] += claro * 0.60 * detras * detras;
+      if (fuerza) destello[k] += claro * fuerza * max(0, d0 * vx + d1 * vy + d2 * vz) ** 2;
+      const tx = nube[i + 6], ty = nube[i + 7], tz = nube[i + 8], u = tx * cg + tz * sg, v = ty * cc + (tz * cg - tx * sg) * sc;
+      dos[k] += v * v - u * u; // con el ángulo doble, un trazo y el contrario no se anulan
+      seno[k] += 2 * u * v;
+    }
+  };
+
+  /* El dios. Donde le da la luz, letras con mucha tinta; en los surcos del pelo, trazos que siguen el mechón. */
+  const grabar = (q, { forja = 1, tiempo, letras = "codigo" }, tinte, lugar) => {
+    const { columnas, forma, estatua, cuantos, luz, sombra, destello, dos, seno, parte, tinta, hebra, azar } = q;
+    estatua.letra.fill(0);
+    const oro = tinte.oro, color = [0, 0, 0], de = tinte.materias, tonos = TONOS[letras], cifras = letras === "binario";
+    for (let i = 0; i < q.casillas; i++) {
+      const n = cuantos[i];
+      if (!n) { tinta[i] = 0; continue; }
+      const a = luz[i] / n, b = sombra[i] / n, d = destello[i] / n, todo = a + b + d, brillo = min(1, todo ** 0.80);
+      if (brillo < 0.085) { tinta[i] = 0; continue; } // lo casi negro se queda negro
+      const { propia, otra, pelo, corona, viva } = de[parte[i]];
+      for (let k = 0; k < 3; k++) color[k] = (a * propia[k] + b * otra[k] + d * oro[k]) / todo;
+      let letra, fuerza;
+      if (pelo && brillo < (cifras ? 0.20 : 0.51)) {
+        const hacia = resto(atan2(seno[i], dos[i]) / 2 / (PI / 12), 12);
+        if (abs(resto(hacia - hebra[i] + 6, 12) - 6) > 0.72) hebra[i] = round(hacia) % 12; // no cambia por un pelo: así no tiembla
+        letra = HEBRAS[hebra[i]];
+        fuerza = 0.15 + 0.70 * (brillo / 0.51) ** 1.4;
+      } else {
+        const nivel = min(14.99, brillo ** 0.80 * 15);
+        if (abs(nivel + 0.5 - tinta[i]) > 0.75) tinta[i] = floor(nivel) + 1;
+        letra = tonos[tinta[i]];
+        fuerza = cifras ? 0.10 + 1.0 * brillo : 0.16 + 0.88 * brillo ** 0.72;
+        if (cifras && tinta[i] > 5) letra = 48 + (azar[i] > 0.5);
+      }
+      if (forja < 1) { // recién forjado sale al rojo blanco, y se enfría
+        const x = (i % columnas + 0.5 - lugar.c) * forma, y = floor(i / columnas) + 0.5 - lugar.f + lugar.alto * 0.40;
+        const calor = 1 - (forja * 1.55 - sqrt(x * x + y * y) / lugar.alto - 0.16 * azar[i]) / 0.42;
+        if (calor > 1) continue;
+        if (calor > 0) {
+          const vivo = calor > 0.6 ? tinte.relampago : oro, k = min(1, calor * 1.5);
+          for (let n = 0; n < 3; n++) color[n] = mezcla(color[n], vivo[n], k);
+          fuerza = mezcla(fuerza, 1, calor * calor);
+          if (calor > 0.45) letra = 33 + floor(ruido(i, floor(tiempo * 22)) * 93);
+        }
+      }
+      poner(estatua, i, letra, corona ? QUE.corona : QUE.figura, color, fuerza * viva);
+    }
+  };
+  const QUIETO = 0.002; // radianes: ni una décima de casilla
+  /* Casi siempre está quieto. Mientras no gire ni cambie su luz, vale el de la imagen anterior. */
+  const figura = (q, e, tinte, lugar) => {
+    const { nube, giro = 0, cabeceo = 0, forja = 1, foco, letras } = e, { estatua, postura: p } = q;
+    const igual = p?.nube === nube && p.tinte === tinte && p.letras === letras && p.c === lugar.c && p.f === lugar.f && p.alto === lugar.alto && abs(p.giro - giro) < QUIETO && abs(p.cabeceo - cabeceo) < QUIETO;
+    if (!igual || forja < 1 || foco) {
+      girar(q, nube, lugar, giro, cabeceo, foco);
+      grabar(q, e, tinte, lugar);
+      q.postura = forja < 1 || foco ? null : { ...lugar, nube, tinte, letras, giro, cabeceo };
+    }
+    for (let i = 0; i < q.casillas; i++) {
+      if (!estatua.letra[i]) continue;
+      q.letra[i] = estatua.letra[i];
+      q.que[i] = estatua.que[i];
+      q.rojo[i] = estatua.rojo[i];
+      q.verde[i] = estatua.verde[i];
+      q.azul[i] = estatua.azul[i];
+    }
+  };
+
+  /* Dónde cae en pantalla el ojo vivo, el que no se esconde cuando mira hacia los mandos. */
+  const sitioDelOjo = (e, lugar, forma) => {
+    const { x, y, z, r } = e.nube?.ojo ?? Dioses.zeus.ojo, giro = e.giro ?? 0, cabeceo = e.cabeceo ?? 0, unidad = lugar.alto / ALTURA, hondo = z * cos(giro) - x * sin(giro);
+    return { c: lugar.c + (x * cos(giro) + z * sin(giro)) * unidad / forma, f: lugar.f - (y * cos(cabeceo) + hondo * sin(cabeceo)) * unidad, r: r * unidad };
+  };
+  /* Al cerrarse se ve el de piedra que hay debajo. */
+  const ojoVivo = (q, e, tinte, { c: ex, f: ey, r: er }) => {
+    const { columnas, filas, forma, letra } = q, ojo = { x: 0, y: 0, abierto: 1, fulgor: 0, ...e.ojo };
+    if (ojo.abierto < 0.02) return;
+    for (let f = max(0, floor(ey - er * 2.4)); f <= min(filas - 1, ey + er * 2.4); f++) {
+      for (let c = max(0, floor(ex - er * 2.6 / forma)); c <= min(columnas - 1, ex + er * 2.6 / forma); c++) {
+        const i = f * columnas + c, u = (c + 0.5 - ex) * forma / er, v = (f + 0.5 - ey) / er, r = sqrt(u * u + v * v * 1.6);
+        const parpado = 0.70 * sqrt(max(0, 1 - u * u)) ** 1.3 * ojo.abierto;
+        if (abs(v) > parpado) {
+          if (ojo.abierto > 0.3 && abs(v) < parpado + 0.24 && abs(u) < 1.12) letra[i] = q.que[i] = 0; // el borde de los párpados
+          else if (letra[i]) { // y su resplandor en la piel
+            const luz = ojo.abierto * exp(-r * 1.15) * (0.55 + 0.45 * ojo.fulgor) * (0.35 + max(q.rojo[i], q.verde[i], q.azul[i]) / 255);
+            alumbrar(q, i, ojo.fulgor > 0.4 ? tinte.oro : tinte.iris, luz);
+          }
+          continue;
+        }
+        const iu = u - ojo.x * 0.34, iv = v - ojo.y * 0.18, ri = sqrt(iu * iu + iv * iv) / 0.60, pupila = 0.40 - 0.14 * ojo.fulgor;
+        if (abs(iu + 0.20) < 0.10 && abs(iv + 0.22) < 0.12) poner(q, i, 64, QUE.ojo, tinte.tinta, 1);
+        else if (ri < pupila) letra[i] = q.que[i] = 0;
+        else if (ri < 1) {
+          poner(q, i, ri > 0.80 ? 64 : "|/-\\".charCodeAt((round(atan2(iu, -iv) / (PI / 4)) + 8) % 4), QUE.ojo, tinte.iris, ri > 0.60 ? 1 : 0.62);
+          if (ojo.fulgor) alumbrar(q, i, tinte.relampago, ojo.fulgor * 0.8);
+        } else poner(q, i, conTinta(0.72 - 0.38 * r * r), QUE.ojo, tinte.tinta, 0.95 - 0.40 * r * r);
+      }
+    }
+  };
+
+  /* El camino de un rayo: una recta que se quiebra por la mitad una y otra vez. Los quiebros pequeños tiemblan; los grandes, no. */
+  const quebrar = (x0, y0, x1, y1, semilla, temblor, { quiebro, mece }) => {
+    let puntos = [x0, y0, x1, y1];
+    for (let nivel = 0; nivel < 5; nivel++) {
+      const nuevos = [];
+      for (let i = 0; i + 3 < puntos.length; i += 2) {
+        const ax = puntos[i], ay = puntos[i + 1], bx = puntos[i + 2], by = puntos[i + 3];
+        const lado = (ruido(semilla + nivel * 17, i + (nivel > 1 ? temblor * 31 : 0)) - 0.5) * quiebro[nivel];
+        nuevos.push(ax, ay, (ax + bx) / 2 - (by - ay) * lado, (ay + by) / 2 + (bx - ax) * lado);
+      }
+      nuevos.push(x1, y1);
+      puntos = nuevos;
+    }
+    if (mece) { // y encima ondea, menos en las puntas
+      const largo = Math.hypot(x1 - x0, y1 - y0) || 1, nx = (y0 - y1) / largo, ny = (x1 - x0) / largo, n = puntos.length / 2 - 1;
+      for (let i = 1; i < n; i++) {
+        const k = i / n, aparta = mece[0] * sin(k * PI) * sin(k * mece[1] * 2 * PI + semilla + temblor * 0.55);
+        puntos[i * 2] += nx * aparta;
+        puntos[i * 2 + 1] += ny * aparta;
+      }
+    }
+    return puntos;
+  };
+  /* Cómo va una descarga a los `edad` segundos: baja en un suspiro, repite dos o tres veces y se apaga. */
+  const DURA = 0.62, DETRAS = 0.45; // y lo que tarda en caer el rayo detrás del arma: con él suena su trueno
+  const descarga = (semilla, edad) => {
+    const temblor = floor(edad / 0.05);
+    return { avance: min(1, edad / 0.07), temblor, fuerza: edad < 0.09 ? 1 : exp((0.09 - edad) / 0.17) * (0.50 + 0.50 * ruido(semilla, temblor)) };
+  };
+  /* Su luz sobre lo demás. Sube y baja una sola vez: si repitiera con el rayo, la imagen entera parpadearía. */
+  const fogonazo = (edad) => (edad < 0.05 ? max(0, edad / 0.05) : exp((0.05 - edad) / 0.16));
+  /* `de` y `a`, en columnas y filas. Crece de una punta a la otra según `avance`; `fuerza` va de 0 a 1. */
+  const rayo = (q, { de, a, semilla, avance = 1, fuerza = 1, temblor = 0, estilo = Dioses.RAYO, ramas = estilo.ramas, grueso = estilo.grueso }, tinte) => {
+    const { columnas, filas, forma, energia, letra, que, azar } = q, ANCHO = 4.2;
+    let f0 = filas, f1 = -1;
+    const marcar = (x, y, cuanta, fino) => {
+      const c = x / forma, ca = max(0, floor(c - ANCHO / forma)), cb = min(columnas - 1, floor(c + ANCHO / forma)), fa = max(0, floor(y - ANCHO)), fb = min(filas - 1, floor(y + ANCHO));
+      f0 = min(f0, fa);
+      f1 = max(f1, fb);
+      for (let f = fa; f <= fb; f++) {
+        for (let k = ca; k <= cb; k++) {
+          const dx = (k + 0.5) * forma - x, dy = f + 0.5 - y, d = sqrt(dx * dx + dy * dy) / fino, i = f * columnas + k;
+          const v = cuanta * (exp(-d * d * 1.1) + 0.36 * exp(-d / 1.35));
+          if (v > energia[i]) energia[i] = v;
+        }
+      }
+    };
+    const recorrer = (puntos, cuanto, cuanta, fino) => {
+      const tramos = puntos.length / 2 - 1, fin = tramos * cuanto;
+      for (let i = 0; i < fin; i++) {
+        const ax = puntos[i * 2], ay = puntos[i * 2 + 1], dx = puntos[i * 2 + 2] - ax, dy = puntos[i * 2 + 3] - ay, pasos = max(1, floor(sqrt(dx * dx + dy * dy) / 0.55)), parte = min(1, fin - i);
+        for (let n = 0; n <= pasos * parte; n++) marcar(ax + dx * n / pasos, ay + dy * n / pasos, cuanta, fino);
+      }
+    };
+    const x0 = de[0] * forma, x1 = a[0] * forma, tronco = quebrar(x0, de[1], x1, a[1], semilla, temblor, estilo), dentro = codigos(estilo.letras);
+    recorrer(tronco, avance, fuerza, grueso);
+    for (let n = 0; n < ramas; n++) {
+      const nudo = 6 + floor(ruido(semilla, 40 + n) * 20), sale = nudo / 32;
+      if (avance <= sale) continue;
+      const giro = (n % 2 ? 1 : -1) * (0.45 + 0.5 * ruido(semilla, 50 + n)), largo = (0.22 + 0.2 * ruido(semilla, 60 + n)), dx = x1 - x0, dy = a[1] - de[1];
+      const bx = tronco[nudo * 2], by = tronco[nudo * 2 + 1];
+      recorrer(quebrar(bx, by, bx + (dx * cos(giro) - dy * sin(giro)) * largo, by + (dx * sin(giro) + dy * cos(giro)) * largo, semilla + 9 + n, temblor, estilo), min(1, (avance - sale) * 2.5), fuerza * 0.62, grueso * 0.7);
+    }
+    for (let i = f0 * columnas; i < (f1 + 1) * columnas; i++) {
+      const v = energia[i];
+      if (!v) continue;
+      energia[i] = 0;
+      if (v > 0.55) poner(q, i, dentro[floor(resto(azar[i] * 7 + temblor * 0.37, 1) * dentro.length)], QUE.rayo, v > 0.95 ? tinte.relampago : tinte.oro, min(1, v * 1.4));
+      else if (v > 0.24) poner(q, i, conTinta(v * 1.05), QUE.rayo, tinte.oro, min(1, v * 1.7));
+      else if (v > 0.03) { // el resplandor tiñe lo que haya cerca
+        if (!letra[i]) poner(q, i, v > 0.13 ? 58 : 46, QUE.lluvia, tinte.oro, 0);
+        alumbrar(q, i, tinte.oro, v * 2.1);
+      }
+    }
+  };
+
+  /* El nombre, en letras grandes hechas de letras pequeñas. `dibujo` son sus filas, con medios bloques como los de la terminal. */
+  const rotulo = (q, { dibujo, c: cx, f: cy, talla, forja = 1, fuerza = 1, corrido = 0 }, tinte, tiempo) => {
+    const { columnas, filas, azar } = q, anchura = dibujo[0].length * 2 * talla, c0 = round(cx - anchura / 2), f0 = round(cy - dibujo.length * talla);
+    const lleno = (x, y) => { const l = dibujo[y >> 1]?.[x] ?? " "; return l === "█" || l === (y & 1 ? "▄" : "▀"); };
+    for (let f = max(0, f0); f < min(filas, f0 + dibujo.length * 2 * talla); f++) {
+      const y = floor((f - f0) / talla), salto = corrido && ruido(floor(f / 2), floor(tiempo * 20)) > 0.6 ? round((ruido(f >> 1, 5 + floor(tiempo * 20)) - 0.5) * 16 * corrido) : 0;
+      for (let c = max(0, c0 - 2); c < min(columnas, c0 + anchura + 2); c++) {
+        const en = (dx) => lleno(floor((c - c0 - salto + dx) / (2 * talla)), y), i = f * columnas + c;
+        const calor = 1 - (forja * 1.5 - (c - c0) / anchura - 0.12 * azar[i]) / 0.38;
+        if (calor > 1) continue;
+        if (en(0)) {
+          poner(q, i, calor > 0.4 ? 33 + floor(ruido(i, floor(tiempo * 22)) * 93) : "@#%8W"[floor(azar[i] * 5)].charCodeAt(0), QUE.rotulo, tinte.tinta, fuerza * (1 - max(0, calor)) * (0.80 + 0.20 * azar[i]));
+          if (calor > 0) alumbrar(q, i, calor > 0.6 ? tinte.relampago : tinte.oro, fuerza * min(1, calor * 1.6));
+        } else if (en(1)) poner(q, i, 47, QUE.rotulo, tinte.iris, fuerza * 0.75);
+        else if (en(-1)) poner(q, i, 47, QUE.rotulo, tinte.fantasma, fuerza * 0.75);
+      }
+    }
+  };
+
+  /* Una imagen entera. `e`: lugar {c, f, radio}, nube, giro, cabeceo, ojo {x, y, abierto, fulgor}, texto, sectores [{estado, avance}],
+     marcas [{lugar, severidad, crece}], rayos, tiempo y, si hacen falta, lluvia, destello, cegado, foco, onda, marea, halo, forja, despejado, orilla y rótulo. */
+  const componer = (q, e, tinte) => {
+    q.letra.fill(0);
+    q.que.fill(0);
+    cielo(q, e, tinte);
+    const lugar = { c: e.lugar.c, f: e.lugar.f, alto: e.lugar.radio * 1.62 }, ojo = sitioDelOjo(e, lugar, q.forma);
+    if (e.nube && e.forja !== 0) {
+      figura(q, e, tinte, lugar);
+      ojoVivo(q, e, tinte, ojo);
+    }
+    if (e.cegado) { // con el fogonazo, lo demás se ve más oscuro
+      const queda = 1 - 0.55 * e.cegado;
+      for (let i = 0; i < q.casillas; i++) { q.rojo[i] *= queda; q.verde[i] *= queda; q.azul[i] *= queda; }
+    }
+    for (const r of e.rayos ?? []) {
+      const vuelta = (r.lugar ?? 0) * 2 * PI, lejos = e.lugar.radio * 1.08;
+      rayo(q, { estilo: e.nube?.golpe, ...r, de: r.de ?? [ojo.c, ojo.f], a: r.a ?? [e.lugar.c + sin(vuelta) * lejos / q.forma, e.lugar.f - cos(vuelta) * lejos] }, tinte);
+    }
+    if (e.rotulo) rotulo(q, e.rotulo, tinte, e.tiempo);
+    return q;
+  };
+
+  // ---- pintura: de las letras a los píxeles ----
+
+  /* La forma de cada letra, ya encajada en su casilla. Así una imagen entera son copias de memoria y no miles de textos. */
+  const fundir = (ancho, alto) => {
+    const hoja = document.createElement("canvas");
+    hoja.width = ancho * ALFABETO.length;
+    hoja.height = alto;
+    const x = hoja.getContext("2d", { willReadFrequently: true });
+    x.font = `700 ${ancho / 0.6}px ${getComputedStyle(document.documentElement).getPropertyValue("--codigo")}`;
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    for (let i = 0; i < ALFABETO.length; i++) {
+      x.save();
+      x.beginPath();
+      x.rect(i * ancho, 0, ancho, alto);
+      x.clip();
+      x.fillText(ALFABETO[i], (i + 0.5) * ancho, alto * 0.54);
+      x.restore();
+    }
+    const datos = x.getImageData(0, 0, hoja.width, alto).data, tinta = new Uint8Array(hoja.width * alto);
+    for (let i = 0; i < tinta.length; i++) tinta[i] = datos[i * 4 + 3];
+    return { ancho, alto, linea: hoja.width, tinta };
+  };
+  /* Los colores salen del tema: aquí no hay ninguno escrito. `leer` da el valor de una de sus variables. */
+  const tenir = (leer) => {
+    const de = (nombre) => leer(`--${nombre}`).trim().match(/[0-9a-f]{2}/gi).map((n) => parseInt(n, 16)), entrambos = (a, b, k) => a.map((n, i) => mezcla(n, b[i], k));
+    const t = Object.fromEntries(["tinta", "oro", "iris", "tormenta", "fantasma", ...GRAVES].map((nombre) => [nombre, de(nombre)]));
+    const relampago = entrambos(t.oro, [255, 255, 255], 0.55), sombra = entrambos(t.tormenta, t.tinta, 0.22), brasa = entrambos(t.oro, t.fantasma, 0.28), m = Dioses.MATERIA;
+    /* Con qué color responde cada materia a la luz de delante y a la de detrás, si lleva mechones y cuánto brilla. */
+    const materias = [];
+    materias[m.piedra] = { propia: t.tinta, otra: sombra, viva: 1 };
+    materias[m.pelo] = { propia: t.tinta, otra: sombra, viva: 1, pelo: true };
+    materias[m.oro] = { propia: t.oro, otra: brasa, viva: 1.15, corona: true };
+    materias[m.pintura] = { propia: t.oro, otra: t.oro.map((n) => n * 0.85), viva: 1.25, corona: true };
+    materias[m.metal] = { propia: entrambos(t.tinta, t.tormenta, 0.38), otra: t.tormenta, viva: 1.05 };
+    materias[m.crin] = { propia: t.oro, otra: brasa, viva: 1.1, pelo: true, corona: true };
+    materias[m.noche] = { propia: entrambos(t.fantasma, t.tinta, 0.30).map((n) => n * 0.72), otra: t.fantasma, viva: 0.95 };
+    materias[m.marca] = { propia: t.tinta.map((n) => n * 0.42), otra: sombra, viva: 0.7 };
+    return { ...t, relampago, sombra, brasa, materias };
+  };
+
+  // ---- vida: qué se mueve, y cuánto, en cada imagen ----
+
+  const COLUMNAS = 148, NEGRO = 0xff000000;
+  /* La entrada, en segundos: tormenta, un rayo, otro que enciende la corona y forja al dios, el halo, el ojo, el nombre y a su sitio. */
+  const ENTRADA = { nubes: 0.18, rayo: 0.5, corona: 0.95, halo: 1.4, nombre: 2.05, lineas: 2.4, viaje: 3.55, entrada: 3.95, llega: 4.25, fin: 4.45 };
+
+  /* Cuánto arrecia la tormenta y cada cuántos segundos truena y relampaguea: uno fijo más otro al azar. */
+  const TORMENTAS = { calma: { arrecia: 0.4 }, normal: { arrecia: 1, truena: [20, 25], relampaguea: [7, 9] }, desatada: { arrecia: 1.5, truena: [6, 9], relampaguea: [3.5, 5] } };
+
+  const reposo = (x = 0) => ({ x, v: 0 });
+  /* Un muelle sin rebote: llega a su meta sin tirones, aunque la meta cambie a medio camino. */
+  const tirar = (m, meta, firmeza, dt) => {
+    const lejos = m.x - meta, paso = (m.v + firmeza * lejos) * dt, queda = exp(-firmeza * dt);
+    m.v = (m.v - firmeza * paso) * queda;
+    m.x = meta + (lejos + paso) * queda;
+  };
+  const asomar = (x) => (x >= 1 ? 1 : 1 + 2.7 * (max(0, x) - 1) ** 3 + 1.7 * (max(0, x) - 1) ** 2); // se pasa un poco y vuelve
+
+  /* Pone el dibujo en un <canvas> y lo mantiene vivo. `marco` es la caja donde vive el dios: durante la entrada, el <canvas> ocupa
+     más. `alCaer` se entera de que ha caído el golpe con el que llega otro. Quien no quiera movimiento lo verá quieto y siempre al día. */
+  const montar = (lienzo, marco = lienzo, alCaer = () => {}) => {
+    const x = lienzo.getContext("2d", { alpha: false }), sosiego = matchMedia("(prefers-reduced-motion: reduce)");
+    const vestir = () => tenir((nombre) => getComputedStyle(document.documentElement).getPropertyValue(nombre)), hechas = new Map(); // las estatuas ya esculpidas
+    const giro = reposo(), cabeceo = reposo(), miraX = reposo(), miraY = reposo(), lluvia = reposo(), corriente = reposo(-2);
+    const mirada = { x: 0, y: 0, hasta: 0 }, sitio = { c: 0, f: 0, radio: 1 };
+    let q = null, tipos = null, imagen = null, pixeles = null, nube = null, obra = null, pedida = "", tinte = vestir(); // con qué se pinta
+    let ahora = 0, antes = 0, reloj = 0, turno = 0, coste = 0, calma = 0, estreno = true, rota = true; // el tiempo de aquí se para si la ventana no se ve
+    let forja = 0, halo = 0, despierto = 0, marea = 0, golpe = 0, onda = -9, relampago = -9, intro = null, rayos = [];
+    let parpadeo = 4, averia = 9, trueno = 20, nubarron = 6; // cuándo toca lo próximo
+    let vista = { dios: "zeus", letras: "codigo", tormenta: "normal", texto: "eyeofgod ", sectores: [], marcas: [], animo: "calma" };
+
+    const medir = () => {
+      const densidad = devicePixelRatio || 1, ancho = round(lienzo.clientWidth * densidad), alto = round(lienzo.clientHeight * densidad);
+      const suyo = marco.clientWidth * densidad, suAlto = marco.clientHeight * densidad;
+      if (!ancho || !alto || !suyo || !suAlto) return false;
+      const c = max(4, round(min(suyo, suAlto) / COLUMNAS)), f = round(c * 1.8);
+      if (lienzo.width !== ancho || lienzo.height !== alto || !imagen) {
+        lienzo.width = ancho;
+        lienzo.height = alto;
+        imagen = x.createImageData(ancho, alto);
+        pixeles = new Uint32Array(imagen.data.buffer);
+        rota = true;
+      }
+      const otra = tipos?.ancho !== c, columnas = floor(ancho / c), filas = floor(alto / f);
+      if (otra) tipos = fundir(c, f);
+      if (otra || q.columnas !== columnas || q.filas !== filas) [q, rota] = [cuadro(columnas, filas, c / f, otra ? null : q), true];
+      estreno ||= otra;
+      Object.assign(sitio, { c: suyo / c / 2, f: suAlto / f / 2, radio: min(suyo / f, suAlto / f) * 0.47, columnas: suyo / c, filas: suAlto / f });
+      const fino = sitio.radio * 1.62 < 45 ? 0.73 : 1, pide = `${vista.dios} ${fino}`; // en una figura pequeña no caben los mechones finos
+      if (pide !== pedida) {
+        [pedida, obra] = [pide, null];
+        if (hechas.has(pide)) llegar(hechas.get(pide));
+        else obra = tallar(vista.dios, fino);
+      }
+      return true;
+    };
+    /* Ya está esculpido. Si viene a ocupar el sitio de otro, baja con un golpe de los suyos y se forja ahí mismo. */
+    const llegar = (nueva) => {
+      const releva = nube && nube.dios !== nueva.dios && !intro && !sosiego.matches;
+      [nube, obra] = [nueva, null];
+      hechas.set(pedida, nueva);
+      if (!releva) return;
+      [forja, despierto, golpe] = [0, 0, max(golpe, 0.6)];
+      rayos.push({ nace: ahora, semilla: 8, de: [sitio.c * 1.5, -6], a: [sitio.c, sitio.f - sitio.radio * 0.62], grueso: 1.4 * nueva.golpe.grueso, ramas: 3, desde: [0.1, 0.9, 0.35] });
+      alCaer();
+    };
+    /* Esculpir lleva cerca de medio segundo. A ratos, para que la tormenta no se pare; más largos si las imágenes van despacio. */
+    const esculpirUnRato = (ms) => {
+      for (const hasta = performance.now() + ms; obra;) {
+        const { done, value } = obra.next();
+        if (done) llegar(value);
+        else if (performance.now() > hasta) return;
+      }
+    };
+
+    /* Los colores no saltan: se encienden deprisa y se apagan despacio, como el fósforo de una pantalla vieja. En cero segundos
+       no cambia nada; en infinitos, todo. Solo se pintan las casillas que cambian a la vista, y todas si la imagen quedó `rota`. */
+    const pintar = (dt) => {
+      const { columnas, casillas, letra, rojo, verde, azul, letraVista, rojoVisto, verdeVisto, azulVisto, pintada } = q, { ancho, alto, linea, tinta } = tipos, fila = lienzo.width;
+      const sube = 1 - exp(-dt / 0.026), baja = 1 - exp(-dt / 0.09), hacia = (de, a) => de + (a - de) * (a > de ? sube : baja);
+      if (rota) {
+        pixeles.fill(NEGRO);
+        pintada.fill(0);
+        rota = false;
+      }
+      for (let i = 0; i < casillas; i++) {
+        const nueva = letra[i];
+        if (!nueva && !letraVista[i]) continue;
+        let r = rojoVisto[i] = hacia(rojoVisto[i], nueva && min(255, rojo[i])), g = verdeVisto[i] = hacia(verdeVisto[i], nueva && min(255, verde[i])), b = azulVisto[i] = hacia(azulVisto[i], nueva && min(255, azul[i]));
+        if (nueva) letraVista[i] = nueva;
+        else if (r + g + b < 9) letraVista[i] = rojoVisto[i] = verdeVisto[i] = azulVisto[i] = r = g = b = 0;
+        const R = r & 0xfc, G = g & 0xfc, B = b & 0xfc, visto = letraVista[i] && (letraVista[i] << 24 | R << 16 | G << 8 | B) >>> 0; // de 4 en 4: menos no se ve
+        if (visto === pintada[i]) continue;
+        pintada[i] = visto;
+        const forma = ((letraVista[i] || 32) - 32) * ancho, destino = floor(i / columnas) * alto * fila + (i % columnas) * ancho;
+        for (let y = 0; y < alto; y++) {
+          for (let c = 0, de = y * linea + forma, a = destino + y * fila; c < ancho; c++, de++, a++) {
+            const t = tinta[de];
+            pixeles[a] = t > 8 ? NEGRO | (B * t >> 8) << 16 | (G * t >> 8) << 8 | (R * t >> 8) : NEGRO;
+          }
+        }
+      }
+    };
+    /* La señal se rompe: franjas corridas, con el cian a un lado y el magenta al otro. */
+    const romper = (fuerza) => {
+      rota = true;
+      const ancho = lienzo.width, alto = lienzo.height, copia = new Uint32Array(ancho), vez = floor(ahora * 20), azar = (n) => ruido(vez * 1.7, n * 3.1);
+      for (let n = floor(fuerza * 7); n >= 0; n--) {
+        const y0 = floor(azar(n) * alto), y1 = min(alto, y0 + 3 + floor(azar(n + 20) * alto * 0.05 * (0.4 + fuerza)));
+        const corrida = round((azar(n + 40) - 0.5) * ancho * 0.14 * fuerza), aparte = 2 + round(fuerza * 5);
+        for (let y = y0; y < y1; y++) {
+          const fila = y * ancho;
+          copia.set(pixeles.subarray(fila, fila + ancho));
+          const en = (c) => (c >= 0 && c < ancho ? copia[c] : NEGRO);
+          for (let c = 0; c < ancho; c++) {
+            const uno = en(c - corrida + aparte), otro = en(c - corrida - aparte);
+            pixeles[fila + c] = NEGRO | max(uno & 0xff0000, otro & 0xff0000) | (uno & 0xff00) | (otro & 0xff);
+          }
+        }
+      }
+    };
+
+    /* A dónde mira: a lo último que se movió, a la fase en curso o, si no pasa nada, por ahí. */
+    const atender = () => {
+      if (ahora < mirada.hasta) return;
+      const curso = vista.sectores.findIndex((s) => s.estado === "curso");
+      if (vista.animo === "trabajo" && curso >= 0) {
+        const vuelta = (curso + (vista.sectores[curso].avance || 0.5)) / vista.sectores.length * 2 * PI;
+        Object.assign(mirada, { x: sin(vuelta) * 0.8 + (Math.random() - 0.5) * 0.4, y: -cos(vuelta) * 0.7 + (Math.random() - 0.5) * 0.4, hasta: ahora + 0.8 + Math.random() * 1.6 });
+      } else if (vista.animo === "fin") Object.assign(mirada, { x: 0, y: 0, hasta: ahora + 3 });
+      else Object.assign(mirada, { x: (Math.random() - 0.5) * 1.5, y: (Math.random() - 0.5) * 0.8, hasta: ahora + 2 + Math.random() * 3 });
+    };
+    /* Un rayo a un punto del halo, y la vista detrás. */
+    const tronar = (lugar, mas) => {
+      const vuelta = lugar * 2 * PI;
+      Object.assign(mirada, { x: sin(vuelta), y: -cos(vuelta), hasta: ahora + 4 });
+      rayos.push({ nace: ahora, lugar, semilla: floor(Math.random() * 1000), desde: [sin(vuelta) * 0.8, cos(vuelta) * 0.8, 0.45], ...mas });
+    };
+    const decir = (cual) => {
+      if (intro.dichos.has(cual)) return;
+      intro.dichos.add(cual);
+      intro.alPaso(cual);
+    };
+    /* La entrada, un poco más allá. */
+    const avanzar = (dt) => {
+      const antes = intro.t, llega = (cuando) => antes < cuando && intro.t >= cuando, { columnas, filas } = q;
+      intro.t += dt * intro.prisa;
+      if (intro.t > ENTRADA.corona && antes <= ENTRADA.corona && (obra || !nube || intro.espera?.())) intro.t = antes; // no hay a quien coronar, o falta la música: que siga la tormenta
+      if (llega(ENTRADA.nubes)) relampago = ahora;
+      if (llega(ENTRADA.rayo)) rayos.push({ nace: ahora, semilla: 21, de: [columnas * 0.20, -6], a: [columnas * 0.13, filas * 0.92], grueso: 1.3, ramas: 4, desde: [-0.8, 0.3, 0.4] });
+      if (llega(ENTRADA.corona)) rayos.push({ nace: ahora, semilla: 8, de: [columnas * 0.84, -6], a: [intro.lugar.c, intro.lugar.f - intro.lugar.radio * 0.66], grueso: 1.5, ramas: 4, desde: [0.1, 0.9, 0.35] });
+      if (llega(ENTRADA.llega)) [onda, golpe] = [ahora, max(golpe, 0.3)]; // con el último acorde
+      for (const cual of ["nubes", "rayo", "corona", "nombre", "lineas", "viaje", "entrada"]) if (llega(ENTRADA[cual])) decir(cual);
+      if (intro.t < ENTRADA.fin) return;
+      const { alPaso } = intro;
+      intro = null;
+      alPaso("fin");
+      medir(); // el <canvas> vuelve a su caja, y en esta misma imagen
+    };
+
+    /* Todo lo que hay que saber para componer la imagen de ahora. */
+    const escena = (dt) => {
+      const vivo = !sosiego.matches, trabaja = vista.animo === "trabajo", { clima } = Dioses[vista.dios], { arrecia, truena, relampaguea } = TORMENTAS[vista.tormenta], pose = nube?.pose ?? 0;
+      if (!vivo) return { ...vista, clima, giro: pose, nube, lugar: sitio, ojo: { x: 0, y: 0, abierto: vista.animo === "nadie" ? 0.35 : 1 }, tiempo: 0, lluvia: 0.35 * arrecia, orilla: sitio };
+      atender();
+      tirar(giro, mirada.x * 0.42, 6.5, dt);
+      tirar(cabeceo, mirada.y * 0.18, 6.5, dt);
+      tirar(miraX, mirada.x, 26, dt);
+      tirar(miraY, mirada.y, 26, dt);
+      tirar(lluvia, ({ calma: 0.8, trabajo: 0.35, nadie: 0.6 }[vista.animo] ?? 0.25) * arrecia, 2, dt);
+      tirar(corriente, trabaja ? 7 : -2, 2, dt); // trabajando, lo que encuentra va hacia él
+      marea += corriente.x * dt;
+
+      if (nube && (intro?.t ?? 9) >= ENTRADA.corona) forja = min(1, forja + dt / 1.05);
+      if ((intro?.t ?? 9) >= ENTRADA.halo) halo = min(1, halo + dt / 0.75);
+      if (forja > 0.85 && despierto < 1) {
+        if (!despierto) [onda, golpe] = [ahora, max(golpe, 0.45)];
+        despierto = min(1, despierto + dt / 0.24);
+      }
+      if (ahora > parpadeo + 0.26) parpadeo = ahora + (Math.random() < 0.2 ? 0.15 : 3 + Math.random() * 4);
+      const cierre = ahora - parpadeo, parpado = cierre < 0 ? 1 : cierre < 0.08 ? 1 - suave(cierre / 0.08) : suave((cierre - 0.11) / 0.15);
+
+      if (truena && vista.animo === "calma" && !intro && ahora > trueno) { // sin nada que hacer, truena de vez en cuando
+        tronar(Math.random());
+        trueno = ahora + truena[0] + Math.random() * truena[1];
+      }
+      if (relampaguea && !trabaja && !intro && ahora > nubarron) [relampago, nubarron] = [ahora, ahora + relampaguea[0] + Math.random() * relampaguea[1]];
+      if (ahora > averia) [golpe, averia] = [max(golpe, 0.2), ahora + 7 + Math.random() * 12];
+      golpe *= exp(-dt / 0.13);
+      for (const r of rayos) if (r.pesa && ahora >= r.nace) [golpe, onda, r.pesa] = [1, ahora, false];
+      rayos = rayos.filter((r) => ahora - r.nace < DURA * (r.dura ?? 1));
+
+      const ultimo = rayos.at(-1), flash = ultimo ? fogonazo(ahora - ultimo.nace) : 0, lejano = 0.4 * fogonazo((ahora - relampago) * 0.6), ola = (ahora - onda) / 0.95;
+      const e = {
+        nube, clima, letras: vista.letras, tiempo: ahora, marea, halo, forja, texto: vista.texto, lugar: sitio, orilla: sitio, lluvia: lluvia.x,
+        giro: pose + giro.x + 0.024 * sin(ahora * 0.55), cabeceo: cabeceo.x + 0.013 * sin(ahora * 0.83 + 1),
+        ojo: { x: miraX.x, y: miraY.x, abierto: parpado * suave(despierto) * (vista.animo === "nadie" ? 0.35 : 1), fulgor: flash },
+        sectores: vista.sectores, marcas: vista.marcas, rayos: rayos.map((r) => ({ ...r, ...descarga(r.semilla, (ahora - r.nace) / (r.dura ?? 1)) })),
+        cegado: flash, destello: max((intro ? 1 : 0.55) * flash, (intro ? 2 : 1) * lejano), foco: flash > 0.01 ? { desde: ultimo.desde, fuerza: 0.5 * flash } : null,
+        onda: ola < 1 ? { r: 0.15 + 2.5 * (1 - (1 - ola) ** 2), fuerza: 1 - ola } : null,
+      };
+      for (const s of vista.sectores) s.avance += (s.meta - s.avance) * (1 - exp(-dt * 3));
+      let crecen = false;
+      for (const m of vista.marcas) if (m.crece !== 1) [m.crece, crecen] = [asomar((ahora - m.nace) / 0.4), true];
+
+      if (intro) {
+        const viaje = suave(1 - (1 - entre((intro.t - ENTRADA.viaje) / (ENTRADA.fin - ENTRADA.viaje), 0, 1)) ** 2), { columnas, filas } = q, talla = max(1, floor(columnas * 0.62 / (intro.nombre[0].length * 2)));
+        intro.lugar = { c: columnas / 2, f: filas * 0.40, radio: min(columnas * q.forma * 0.47, filas * 0.38) };
+        e.lugar = { c: mezcla(intro.lugar.c, sitio.c, viaje), f: mezcla(intro.lugar.f, sitio.f, viaje), radio: mezcla(intro.lugar.radio, sitio.radio, viaje) };
+        e.despejado = 1 - viaje;
+        e.lluvia = max(1.2 * min(1.25, 0.4 + 0.6 * arrecia) * suave(intro.t / 0.5) * e.despejado, e.lluvia * viaje);
+        const forjado = (intro.t - ENTRADA.nombre) / 0.75, queda = 1 - viaje * 2.6;
+        if (forjado > 0 && queda > 0) e.rotulo = { dibujo: intro.nombre, c: columnas / 2, f: filas * 0.83, talla, forja: min(1, forjado), fuerza: queda, corrido: max(golpe, viaje * 1.5) };
+      }
+      const deprisa = intro || forja < 1 || halo < 1 || rayos.length || golpe > 0.03 || ola < 1 || crecen || cierre > -0.05 || abs(giro.v) + abs(cabeceo.v) > 0.01 || abs(miraX.v) + abs(miraY.v) > 0.05;
+      calma = deprisa ? 0 : calma + dt;
+      return e;
+    };
+
+    const dibujar = (dt) => {
+      const empieza = performance.now();
+      if (!lienzo.isConnected || !medir()) return false;
+      ahora += dt;
+      esculpirUnRato(sosiego.matches ? 1e9 : max(nube ? 13 : 8, dt * 500)); // a mitad de uso se espera menos
+      if (intro && dt) {
+        intro.lugar ??= { c: q.columnas / 2, f: q.filas * 0.40, radio: q.filas * 0.38 };
+        avanzar(dt);
+      }
+      componer(q, escena(dt), tinte);
+      pintar(estreno || sosiego.matches ? Infinity : dt);
+      estreno = false;
+      if (!sosiego.matches && golpe > 0.04) romper(golpe);
+      x.putImageData(imagen, 0, 0);
+      turno++;
+      coste += (performance.now() - empieza - coste) * 0.1;
+      return true;
+    };
+    /* Al paso de la pantalla mientras algo se mueva de verdad. En calma, a la mitad: no se nota y gasta menos. */
+    const latido = (momento = performance.now()) => {
+      reloj = 0;
+      const pasa = momento - antes;
+      if (!sosiego.matches && pasa < (calma < 0.6 && coste < 13 ? 0 : document.hasFocus() ? 30 : 46)) return seguir();
+      antes = momento;
+      if (dibujar(entre(pasa / 1000, 0.001, 0.1)) && !sosiego.matches) seguir();
+    };
+    const seguir = () => {
+      if (!reloj && !document.hidden) reloj = requestAnimationFrame(latido);
+    };
+    document.addEventListener("visibilitychange", seguir);
+    const tamano = new ResizeObserver(() => { // y en la misma imagen: así nunca se ve estirado
+      if (turno && !sosiego.matches && round(lienzo.clientWidth * (devicePixelRatio || 1)) !== lienzo.width) dibujar(0);
+      seguir();
+    });
+    tamano.observe(lienzo);
+    tamano.observe(marco);
+
+    return {
+      /* Un punto de la ventana que merece atención. */
+      mirar(px, py) {
+        const caja = marco.getBoundingClientRect(), lejos = max(320, min(innerWidth, innerHeight) * 0.6);
+        Object.assign(mirada, { x: entre((px - caja.x - caja.width / 2) / lejos, -1, 1), y: entre((py - caja.y - caja.height / 2) / lejos, -1, 1), hasta: ahora + 4 });
+        calma = 0;
+      },
+      /* Quién mira y cómo (`dios`, `letras`, `tormenta`; `colores`, si ha cambiado el tema) y lo que cuenta el halo: `sectores` con su
+         avance de 0 a 1 y `marcas` con su severidad. Lo que ya se veía no empieza de nuevo. */
+      poner(cambios) {
+        const { sectores, marcas, dios, colores, letras, tormenta } = vista;
+        vista = { ...vista, ...cambios };
+        if (vista.colores !== colores) tinte = vestir();
+        if (vista.dios !== dios || vista.letras !== letras) golpe = max(golpe, 0.35); // que se note al momento
+        if (vista.tormenta !== tormenta) [trueno, nubarron] = [ahora + 4, ahora + 1.5];
+        if (cambios.sectores) vista.sectores = cambios.sectores.map(({ estado, avance = 0 }, i) => ({ estado, meta: avance, avance: sosiego.matches ? avance : sectores[i]?.estado === estado ? sectores[i].avance : 0 }));
+        if (cambios.marcas) vista.marcas = cambios.marcas.map((m, i) => (marcas[i]?.lugar === m.lugar && marcas[i].severidad === m.severidad ? marcas[i] : { ...m, nace: ahora, crece: sosiego.matches ? 1 : 0 }));
+        seguir();
+      },
+      /* La señal se rompe. Si ha sido por algo de un punto del halo, además cae allí un rayo; si no, sale una onda. */
+      sobresalto(fuerza = 1, lugar) {
+        golpe = max(golpe, fuerza);
+        if (lugar !== undefined) tronar(lugar);
+        else if (fuerza >= 1) onda = ahora;
+        seguir();
+      },
+      /* Un fallo crítico: el arma de ese dios cruza la imagen y, detrás, cae un rayo de los gordos donde ha aparecido. Solo ilumina el
+         rayo: con un fogonazo por trazo, la ventana parpadearía. */
+      castigar(lugar) {
+        const { arma, grueso, ramas } = nube?.golpe ?? {}, en = (x, y) => [sitio.c + x * sitio.radio / q.forma, sitio.f + y * sitio.radio];
+        if (!arma || sosiego.matches || rayos.some((r) => r.arma)) return;
+        arma.forEach(([espera, x0, y0, x1, y1], i) => rayos.push({ arma, nace: ahora + espera, semilla: 60 + i, de: en(x0, y0), a: en(x1, y1), grueso: 1.25 * grueso, ramas: 0, dura: 2 }));
+        tronar(lugar, { nace: ahora + DETRAS, grueso: min(2.1, 1.8 * grueso), ramas: ramas + 2, dura: 1.6, pesa: true });
+        golpe = 1;
+        seguir();
+      },
+      /* La entrada. `nombre` son las filas del rótulo; `alPaso` se entera de cuándo toca cada cosa: nubes, rayo, corona, nombre, lineas,
+         viaje, entrada y fin; y no lo corona mientras `espera` diga que falta algo. */
+      presentar({ nombre, alPaso, espera }) {
+        if (sosiego.matches) {
+          alPaso("entrada");
+          alPaso("fin");
+          return;
+        }
+        intro = { t: 0, prisa: 1, nombre, alPaso, espera, dichos: new Set() };
+        [forja, halo, despierto, golpe, onda, rayos] = [0, 0, 0, 0, -9, []]; // todo empieza de cero, aunque ya se hubiera visto
+        seguir();
+      },
+      /* Quien tenga prisa no espera. Dice si había algo que cortar. */
+      saltar() {
+        if (!intro || intro.t >= ENTRADA.viaje) return false;
+        Object.assign(intro, { t: ENTRADA.viaje, prisa: 1.6 });
+        rayos = [];
+        decir("entrada");
+        return true;
+      },
+      get fotogramas() { return turno; },
+    };
+  };
+
+  return { QUE, ALFABETO, ruido, esculpir, tenir, cuadro, componer, descarga, montar };
+})();

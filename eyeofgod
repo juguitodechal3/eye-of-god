@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Eye of God. Ayuda: eyeofgod -h"""
+
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 12):
+    sys.exit("Eye of God necesita Python 3.12 o posterior.")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ojodedios.cli import lanzar  # noqa: E402
+
+lanzar()

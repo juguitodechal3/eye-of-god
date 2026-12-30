@@ -1,0 +1,131 @@
+/* El aspecto de Eye of God, común al programa y al informe: una tormenta violeta sobre negro, hueso para lo que se lee, dorado
+   para el rayo y lo que hay que pulsar, cian para el ojo y lo que tocas, y magenta cuando la señal se rompe. */
+:root {
+  color-scheme: dark;
+  --fondo: #000000;
+  --papel: #14121f;
+  --tinta: #f1ede2;
+  --suave: #a8a293;
+  --tenue: #6a6558;
+  --linea: #37325c;
+  --iris: #43e8d8;
+  --oro: #ffc400;
+  --tormenta: #7a5cff;
+  --fantasma: #ff3d8b;
+
+  /* Severidad: siempre acompañada de su nombre. */
+  --critica: #f0143c;
+  --alta: #ff8a1a;
+  --media: #ffe14a;
+  --baja: #4a8cf0;
+  --info: #8f8a7c;
+
+  --texto: Inter, "Adwaita Sans", "Noto Sans", Ubuntu, Cantarell, "Segoe UI", "Helvetica Neue", "Nimbus Sans", "Liberation Sans", Arial, sans-serif;
+  --titular: Lapidaria, Optima, Candara, "Gill Sans", "Adwaita Sans", "Noto Sans", sans-serif;
+  --codigo: "JetBrains Mono", Hack, "Cascadia Code", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  /* Los cuerpos: 16 píxeles para leer y, de ahí hacia arriba, cada uno un cuarto mayor que el anterior. */
+  --chico: 0.875rem;
+  --normal: 1rem;
+  --grande-1: 1.25rem;
+  --grande-2: 1.5625rem;
+  --grande-3: 1.9375rem;
+  --grande-4: 2.4375rem;
+  --grande-5: 3.0625rem;
+  --grande-6: 3.8125rem;
+
+  --descuadre: -3px 0 0 var(--iris), 3px 0 0 var(--fantasma);
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --fondo: #ffffff;
+    --papel: #f3f1ea;
+    --tinta: #16140f;
+    --suave: #5c574b;
+    --linea: #cdc8ba;
+    --iris: #0b6670;
+    --oro: #8a6400;
+    --tormenta: #5b45c9;
+    --critica: #dc3c3d;
+    --alta: #f18a59;
+    --media: #fbb315;
+    --baja: #338ced;
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--linea) transparent; }
+body { margin: 0; background: var(--fondo); color: var(--tinta); font: var(--normal)/1.5 var(--texto); }
+h1, h2, h3 { margin: 0; font-family: var(--titular); font-weight: 700; line-height: 1.1; text-wrap: balance; }
+h2 { font-size: var(--grande-3); }
+h3 { font-size: var(--grande-1); }
+p { max-width: 66ch; margin: 0 0 1rem; text-wrap: pretty; }
+a { color: var(--iris); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+code, pre { font-family: var(--codigo); font-size: var(--chico); font-variant-ligatures: none; }
+code, pre, td, dd, h1, h3, li { overflow-wrap: anywhere; }
+small { font-size: var(--chico); }
+:focus-visible { outline: 2px solid var(--iris); outline-offset: 2px; }
+::selection { background: var(--iris); color: var(--fondo); }
+[hidden] { display: none !important; }
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* El nombre, dibujado como en la terminal. */
+.marca { display: inline-block; color: var(--tinta); text-decoration: none; }
+.marca pre { margin: 0; line-height: 1.3; text-shadow: -1.5px 0 0 color-mix(in srgb, var(--iris) 70%, transparent), 1.5px 0 0 color-mix(in srgb, var(--fantasma) 70%, transparent); }
+.marca:hover pre { text-shadow: var(--descuadre); }
+
+button { padding: 0.5rem 1rem; border: 0; border-radius: 0; background: var(--linea); color: var(--tinta); font: 600 var(--chico)/1.4 var(--texto); cursor: pointer; }
+button:hover { background: var(--tinta); color: var(--fondo); box-shadow: var(--descuadre); }
+input:is([type="text"], [type="search"], [type="password"]) { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--suave); border-radius: 0; background: var(--papel); color: var(--tinta); font: var(--normal)/1.5 var(--texto); }
+::placeholder { color: var(--suave); opacity: 1; }
+
+/* Las opciones se marcan como en una terminal: [x] */
+input:is([type="radio"], [type="checkbox"]) { appearance: none; flex: none; margin: 0; color: var(--suave); font: 700 var(--normal)/1.5 var(--codigo); font-variant-ligatures: none; cursor: pointer; }
+input:is([type="radio"], [type="checkbox"])::before { content: "[ ]"; }
+input:is([type="radio"], [type="checkbox"]):checked::before { content: "[x]"; color: var(--iris); }
+
+.sev { --marca: var(--info); display: inline-flex; align-items: center; gap: 0.5em; }
+.sev::before { content: ""; flex: none; width: 0.7em; height: 0.7em; background: var(--marca); transform: rotate(45deg); print-color-adjust: exact; }
+.critica { --marca: var(--critica); }
+.alta { --marca: var(--alta); }
+.media { --marca: var(--media); }
+.baja { --marca: var(--baja); }
+.recuento { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; margin: 0; padding: 0; list-style: none; }
+.recuento li { align-items: baseline; }
+.recuento b { font: 700 var(--grande-2)/1 var(--titular); }
+.recuento [data-cero] { color: var(--suave); }
+.recuento [data-cero]::before { opacity: 0.35; }
+.destacado { margin: 1.25rem 0 0; padding-left: 1rem; border-left: 4px solid var(--media); }
+
+/* Las tintas de los retratos. Qué es cada una lo dice arte.py. */
+.retrato { color: var(--tinta); }
+.t1 { opacity: 0.18; }
+.t2 { opacity: 0.3; }
+.t3 { opacity: 0.46; }
+.t4 { opacity: 0.65; }
+.t5 { opacity: 0.83; }
+.t7, .t8 { color: var(--oro); }
+.t9, .tf { color: var(--fantasma); }
+.t8, .tf { opacity: 0.6; }
+.ta, .tb { color: var(--iris); }
+.tb { opacity: 0.5; }
+.tc, .td, .te { color: color-mix(in srgb, var(--tormenta) 60%, white); }
+.tc { opacity: 0.38; }
+.td { opacity: 0.65; }
+
+/* Hosts por orden de interés, cada uno encuadrado por la mira. */
+.miras { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1.75rem 1.5rem; margin: 1.25rem 0 0; padding: 0; list-style: none; counter-reset: puesto; }
+.miras li { counter-increment: puesto; padding: 1rem; }
+:is(.miras li, .mira) {
+  --m: var(--suave);
+  background: linear-gradient(var(--m) 0 0) 0 0 / 14px 2px, linear-gradient(var(--m) 0 0) 0 0 / 2px 14px, linear-gradient(var(--m) 0 0) 100% 0 / 14px 2px, linear-gradient(var(--m) 0 0) 100% 0 / 2px 14px,
+    linear-gradient(var(--m) 0 0) 0 100% / 14px 2px, linear-gradient(var(--m) 0 0) 0 100% / 2px 14px, linear-gradient(var(--m) 0 0) 100% 100% / 14px 2px, linear-gradient(var(--m) 0 0) 100% 100% / 2px 14px;
+  background-repeat: no-repeat;
+}
+.miras li:hover, .miras li:target { --m: var(--iris); }
+.miras h3 { font: 700 var(--normal)/1.5 var(--texto); } /* un host se lee letra a letra */
+.miras h3::before { content: counter(puesto) "\00a0\00a0"; color: var(--suave); font-weight: 400; }
+.miras p { margin: 0.5rem 0 0; }
+.miras .sev { display: flex; align-items: baseline; }
