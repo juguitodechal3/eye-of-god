@@ -27,6 +27,9 @@ class Gustos:
     dios: str = "zeus"  # o AZAR: uno cualquiera cada vez que se abre
     colores: str = SUYOS  # los del dios que mira, o los de otro
     letras: str = "codigo"
+    aspecto: str = "ascii"  # ascii (letras) o render (escultura iluminada)
+    kratos: str = "joven"  # joven (era griega, afeitado) o nordico (barba completa)
+    cinematica: str = "tormenta"  # tormenta, eclipse, forja o grieta
     tormenta: str = "normal"
     halo: str = ""  # la palabra que gira alrededor; vacía, el nombre del programa
     lema: str = ""  # la frase de la entrada; vacía, la de cada dios
@@ -48,8 +51,9 @@ class Gustos:
         return DIOSES[self.mira if self.colores == SUYOS else self.colores]
 
 
-VALEN = {"dios": (*DIOSES, AZAR), "colores": (SUYOS, *DIOSES), "letras": ("codigo", "griego", "binario"), "tormenta": ("calma", "normal", "desatada"), "volumen": range(101),
-         "voz": ("nada", "reglas", "claude", "api", "ollama")}
+VALEN = {"dios": (*DIOSES, AZAR), "colores": (SUYOS, *DIOSES), "letras": ("codigo", "griego", "binario"), "aspecto": ("ascii", "render"),
+         "kratos": ("joven", "nordico"), "cinematica": ("tormenta", "eclipse", "forja", "grieta"),
+         "tormenta": ("calma", "normal", "desatada"), "volumen": range(101), "voz": ("nada", "reglas", "claude", "api", "ollama", "compat")}
 CABEN = {"halo": 40, "lema": 90, "modelo": 80}  # letras
 _CLASES = {campo.name: type(campo.default) for campo in fields(Gustos)}
 

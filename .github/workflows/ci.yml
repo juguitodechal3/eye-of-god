@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Sintaxis JavaScript
+        run: |
+          for f in ojodedios/programa/web/*.js; do
+            node --check "$f"
+          done
+
+      - name: Pruebas unitarias principales
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -B -W error::ResourceWarning -m unittest \
+            tests.test_alcance tests.test_pasarela tests.test_red tests.test_oraculo \
+            tests.test_gustos tests.test_servidor tests.test_panteon tests.test_cli \
+            tests.test_mejoras
+
+      - name: Examen de detección (sin navegador)
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -B -c "
+          import tempfile
+          from pathlib import Path
+          from ojodedios import examen
+          with tempfile.TemporaryDirectory() as tmp:
+              nota = examen.examinar(Path(tmp))
+              print(f'Cazados: {len(nota.cazados)}, Escapados: {len(nota.escapados)}, Falsas: {len(nota.falsas)}')
+              assert not nota.escapados, nota.escapados
+              assert not nota.falsas, nota.falsas
+          "

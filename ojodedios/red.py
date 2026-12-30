@@ -7,6 +7,7 @@ redirección ni un cambio de DNS pueden desviar una petición a otro sitio.
 from __future__ import annotations
 
 import codecs
+import contextvars
 import http.client
 import ipaddress
 import re
@@ -211,9 +212,17 @@ class Cliente:
         self._permisivo, self._obsoleto = _contexto_permisivo(), _contexto_obsoleto()
         self._estricto = ssl.create_default_context()
         self._cerrojo = threading.Lock()
-        self.sesion: Sesion | None = None  # la cuenta con la que se pide; sin ella, como cualquiera que pase por ahí
         self._libres: dict[tuple, list[_Conexion]] = {}
         self._fallos: dict[tuple, int] = {}
+        self._sesion = contextvars.ContextVar(f"ojo_sesion_{id(self)}", default=None)
+
+    @property
+    def sesion(self) -> Sesion | None:
+        return self._sesion.get()
+
+    @sesion.setter
+    def sesion(self, valor: Sesion | None) -> None:
+        self._sesion.set(valor)
 
     def cerrar(self) -> None:
         with self._cerrojo:
@@ -224,12 +233,12 @@ class Cliente:
 
     @contextmanager
     def como(self, sesion: Sesion | None) -> Iterator[None]:
-        """Mientras dure, todo se pide con esa cuenta (o con ninguna)."""
-        previa, self.sesion = self.sesion, sesion
+        """Mientras dure en este hilo/contexto, todo se pide con esa cuenta (o con ninguna)."""
+        token = self._sesion.set(sesion)
         try:
             yield
         finally:
-            self.sesion = previa
+            self._sesion.reset(token)
 
     # ---- peticiones --------------------------------------------------------
 

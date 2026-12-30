@@ -76,3 +76,21 @@ def _se_volvio_a_mirar(h: Hallazgo, antes: Estado, despues: Estado) -> bool:
     if es_ip(host):
         return bool(despues.ips.get(host, {}).get("puertos"))
     return any(w["host"] == host for w in despues.webs.values()) or bool(despues.subdominios.get(host, {}).get("ips"))
+
+
+def comparar_fotos(antes_dir, despues_dir) -> tuple[list[str], list[str], list[str]]:
+    """Compara capturas de fotos/ por SHA-256: devuelve (nuevas, idas, cambiadas)."""
+    import hashlib
+    from pathlib import Path
+
+    def hashes(carpeta: Path) -> dict[str, str]:
+        fotos = carpeta / "fotos"
+        if not fotos.is_dir():
+            return {}
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(fotos.iterdir()) if p.is_file()}
+
+    a, b = hashes(Path(antes_dir)), hashes(Path(despues_dir))
+    nuevas = sorted(set(b) - set(a))
+    idas = sorted(set(a) - set(b))
+    cambiadas = sorted(n for n in set(a) & set(b) if a[n] != b[n])
+    return nuevas, idas, cambiadas

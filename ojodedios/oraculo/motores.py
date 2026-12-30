@@ -136,6 +136,9 @@ def _ollama(sistema: str, datos: str, charla: list[str], modelo: str, callar: th
             mensajes = [{"role": "system", "content": sistema}, *_en_orden(datos, charla)]
             c.request("POST", "/api/chat", json.dumps({"model": modelos[0], "messages": mensajes, "stream": True, "options": {"num_ctx": 24_576}}), {"Content-Type": "application/json"})
             respuesta = c.getresponse()
+            if respuesta.status >= 400:
+                cuerpo = respuesta.read(4096).decode(errors="replace")
+                raise ErrorOraculo(f"Ollama ha devuelto HTTP {respuesta.status}: {limpiar(cuerpo, 240) or respuesta.reason}")
             while not callar.is_set() and (linea := respuesta.readline(1_000_000)):
                 dato = json.loads(linea)
                 if dato.get("error"):
@@ -153,7 +156,70 @@ def _ollama(sistema: str, datos: str, charla: list[str], modelo: str, callar: th
 
 def _pedir(c: http.client.HTTPConnection, metodo: str, ruta: str) -> dict:
     c.request(metodo, ruta)
-    return json.loads(c.getresponse().read(5_000_000))
+    respuesta = c.getresponse()
+    if respuesta.status >= 400:
+        raise ErrorOraculo(f"Ollama ha devuelto HTTP {respuesta.status}.")
+    return json.loads(respuesta.read(5_000_000))
+
+
+# ---- API compatible con OpenAI (LM Studio, vLLM, Groq, OpenAI...) -------------
+
+def _url_compat() -> str:
+    return os.environ.get("EYEOFGOD_IA_URL", "").strip().rstrip("/")
+
+
+def _falta_compat() -> str:
+    if not _url_compat():
+        return "Define EYEOFGOD_IA_URL (por ejemplo http://127.0.0.1:1234/v1) y opcionalmente EYEOFGOD_IA_CLAVE y EYEOFGOD_IA_MODELO."
+    return ""
+
+
+def _compat(sistema: str, datos: str, charla: list[str], modelo: str, callar: threading.Event) -> Iterator[str]:
+    from urllib.parse import urlsplit
+    base = _url_compat()
+    if not base:
+        raise ErrorOraculo(_falta_compat())
+    partes = urlsplit(base)
+    if partes.scheme not in ("http", "https") or not partes.hostname:
+        raise ErrorOraculo("EYEOFGOD_IA_URL debe empezar por http:// o https://.")
+    elegido = modelo or os.environ.get("EYEOFGOD_IA_MODELO", "").strip()
+    if not elegido:
+        raise ErrorOraculo("Indica el modelo en Personalizar o en la variable EYEOFGOD_IA_MODELO.")
+    clave = os.environ.get("EYEOFGOD_IA_CLAVE", "").strip()
+    cabeceras = {"Content-Type": "application/json", **({"Authorization": f"Bearer {clave}"} if clave else {})}
+    mensajes = [{"role": "system", "content": sistema}, *_en_orden(datos, charla)]
+    cuerpo = json.dumps({"model": elegido, "messages": mensajes, "stream": True})
+    ruta = f"{partes.path.rstrip('/')}/chat/completions"
+    clase = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
+    puerto = partes.port or (443 if partes.scheme == "https" else 80)
+    try:
+        with closing(clase(partes.hostname, puerto, timeout=PLAZO)) as c:
+            c.request("POST", ruta, cuerpo, cabeceras)
+            respuesta = c.getresponse()
+            if respuesta.status >= 400:
+                detalle = respuesta.read(4096).decode(errors="replace")
+                raise ErrorOraculo(f"La IA compatible devolvió HTTP {respuesta.status}: {limpiar(detalle, 240) or respuesta.reason}")
+            while not callar.is_set() and (linea := respuesta.readline(1_000_000)):
+                texto = linea.decode(errors="replace").strip()
+                if not texto or texto.startswith(":"):
+                    continue
+                if texto.startswith("data:"):
+                    texto = texto[5:].strip()
+                if texto == "[DONE]":
+                    return
+                dato = json.loads(texto)
+                if dato.get("error"):
+                    raise ErrorOraculo(f"La IA compatible falló: {limpiar(str(dato['error']), 300)}")
+                opciones = dato.get("choices") or []
+                trozo = opciones[0].get("delta", {}).get("content", "") if opciones else ""
+                if trozo:
+                    yield str(trozo)
+    except ConnectionError:
+        raise ErrorOraculo("No se puede conectar con EYEOFGOD_IA_URL.") from None
+    except TimeoutError:
+        raise ErrorOraculo("La IA compatible tarda demasiado en contestar.") from None
+    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError):
+        raise ErrorOraculo("No se entiende la respuesta de EYEOFGOD_IA_URL.") from None
 
 
 # ---- cuáles hay ---------------------------------------------------------------
@@ -166,4 +232,5 @@ MOTORES = {
     "api": Motor("Claude con tu clave", f"Un resumen del escaneo va a la API de Anthropic, que se paga aparte. {_TAPADO} Con {MODELO_API}, Anthropic lo guarda 30 días.", _api,
                  lambda: "" if _hay_paquete() else "Falta el paquete de Python «anthropic». En Arch se llama python-anthropic."),
     "ollama": Motor("Ollama en este equipo", "Nada sale de este equipo: piensa un modelo que tengas en Ollama.", _ollama, tope=40_000),
+    "compat": Motor("API compatible con OpenAI", f"Un resumen del escaneo va al servidor indicado en EYEOFGOD_IA_URL (LM Studio, vLLM, Groq, etc.). {_TAPADO}", _compat, _falta_compat, tope=40_000),
 }

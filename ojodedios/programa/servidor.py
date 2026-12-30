@@ -36,7 +36,9 @@ _PAQUETE = resources.files(__package__.partition(".")[0])
 _HTML, _CSS, _JS = "text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript; charset=utf-8"
 ESTATICOS = {
     "/": ("programa/web/index.html", _HTML), "/programa.css": ("programa/web/programa.css", _CSS), "/tema.css": ("informe/tema.css", _CSS),
-    **{f"/{nombre}.js": (f"programa/web/{nombre}.js", _JS) for nombre in ("dioses", "arte", "sonido", "charla", "panel", "programa")}, "/icono.svg": ("informe/icono.svg", "image/svg+xml"),
+    **{f"/{nombre}.js": (f"programa/web/{nombre}.js", _JS) for nombre in ("dioses", "render", "arte", "sonido", "charla", "panel", "programa")},
+    **{f"/modelos/{clave}.webp": (f"programa/web/modelos/{clave}.webp", "image/webp") for clave in (*DIOSES, "kratos_joven")},
+    "/icono.svg": ("informe/icono.svg", "image/svg+xml"),
     "/lapidaria.woff": ("informe/lapidaria.woff", "font/woff"),
 }
 # Los colores de cada dios, para quien los lleve puestos. En papel no: ahí mandan los de imprimir.

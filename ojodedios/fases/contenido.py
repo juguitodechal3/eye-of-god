@@ -146,7 +146,7 @@ def _describir(e: Exposicion, base: str, r: Respuesta) -> Hallazgo:
         delicadas = [v for v in variables if _DELICADO.search(v)]
         severidad = "critica" if delicadas else "media"
         evidencia = f"{cuenta(len(variables), 'variable', 'variables')}; delicadas: {', '.join(delicadas[:8]) or 'ninguna evidente'} (valores omitidos)"
-    elif severidad in ("critica", "alta") and e.tipo not in ("git-expuesto", "repositorio-expuesto", "volcado-de-memoria"):
+    elif severidad in ("critica", "alta") and e.tipo not in ("git-expuesto", "repositorio-expuesto"):
         evidencia = f"{len(r.cuerpo)} bytes con el formato esperado (contenido omitido porque puede incluir secretos)"
     return Hallazgo(e.tipo, e.titulo, severidad, "confirmada", base, url=r.url, evidencia=evidencia, reproducir=orden_curl(r.url),
                     remedio="Impide el acceso público a esa ruta y, si contenía credenciales, cámbialas.")

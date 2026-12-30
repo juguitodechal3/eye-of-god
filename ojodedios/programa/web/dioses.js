@@ -167,6 +167,52 @@ const Dioses = (() => {
     return y > -0.24 && abs(x - centro) < ancho;
   };
 
+  // ---- Kratos joven (era griega): afeitado, mandíbula afilada, cicatriz profunda y tatuaje carmesí ----
+
+  const cabezaKratosJoven = (sx, y, z) => {
+    const x = abs(sx);
+    // Cráneo algo más esbelto y anguloso que en su etapa nórdica.
+    let d = elipsoide(x, y - 0.30, z + 0.01, 0.47, 0.57, 0.55);
+    d = juntar(d, elipsoide(x, y + 0.08, z - 0.12, 0.39, 0.45, 0.42), 0.13);
+    d = juntar(d, elipsoide(x - 0.30, y + 0.26, z - 0.14, 0.115, 0.145, 0.185), 0.10);        // mandíbula marcada
+    d = juntar(d, elipsoide(x, y + 0.45, z - 0.40, 0.175, 0.145, 0.170), 0.11);               // barbilla cuadrada y limpia
+    d = juntar(d, elipsoide(x - 0.315, y - 0.01, z - 0.39, 0.135, 0.068, 0.12), 0.08);        // pómulos afilados
+    d = juntar(d, cono(x, y, z, 0.042, 0.258, 0.648, 0.43, 0.425, 0.375, 0.088, 0.052), 0.045); // ceño feroz en V
+    d = quitar(d, elipsoide(x - 0.224, y - 0.158, z - 0.64, 0.172, 0.090, 0.215), 0.038);     // cuencas más hondas
+    d = min(d, elipsoide(x - 0.222, y - 0.158, z - 0.41, 0.130, 0.068, 0.095));               // ojos
+    d = juntar(d, cono(x, y, z, 0, 0.305, 0.595, 0, -0.042, 0.742, 0.055, 0.084), 0.055);     // nariz recta griega
+    d = juntar(d, elipsoide(x - 0.088, y + 0.068, z - 0.650, 0.058, 0.045, 0.068), 0.038);
+    // Labio tenso y serio, bien definido al no llevar barba.
+    d = quitar(d, elipsoide(x, y + 0.312, z - 0.625, 0.145, 0.024, 0.095), 0.022);
+    d = juntar(d, elipsoide(x, y + 0.278, z - 0.578, 0.122, 0.030, 0.052), 0.026);
+    d = juntar(d, elipsoide(x, y + 0.352, z - 0.562, 0.105, 0.030, 0.048), 0.026);
+    d = juntar(d, elipsoide(x, y + 0.432, z - 0.525, 0.120, 0.058, 0.082), 0.050);            // mentón firme
+    let oreja = elipsoide(x - 0.495, y - 0.11, z + 0.03, 0.052, 0.152, 0.100);
+    oreja = quitar(oreja, elipsoide(x - 0.552, y - 0.12, z + 0.00, 0.042, 0.096, 0.058), 0.02);
+    d = juntar(d, oreja, 0.028);
+    if (z > 0.18) {
+      if (y > -0.14 && y < 0.52) d += 0.034 * exp(-((cicatriz(sx, y) / 0.015) ** 2));        // cicatriz más nítida
+      if (y > 0.30 && y < 0.56) d += 0.018 * exp(-(((x - 0.042) / 0.013) ** 2)) * entre((0.56 - y) * 8, 0, 1); // entrecejo tenso
+    }
+    return d;
+  };
+  // Arnés cruzado de cuero/bronce espartano sobre el pecho/trapecio.
+  const arnesKratos = (x, y, z) => {
+    const bandolera = cono(x, y, z, 0.44, -0.66, 0.02, -0.34, -1.22, 0.42, 0.072, 0.090);
+    const hombrera = elipsoide(x - 0.46, y + 0.90, z - 0.02, 0.19, 0.095, 0.21);
+    return min(bandolera, hombrera);
+  };
+  const pintadoJoven = (x, y, z) => {
+    if (z < -0.28 && y < 0.55) return false;
+    // Franja espartana afilada desde la coronilla, cruzando el ojo derecho hasta la mejilla y bajando al cuello.
+    const curva = y > 0.20 ? 0.228 - 0.12 * max(0, y - 0.40) : 0.228 + 0.09 * max(0, 0.20 - y);
+    const ancho = y > 0.14 ? 0.088 + 0.055 * entre((y - 0.30) / 0.50, 0, 1) : 0.082 - 0.09 * entre((0.14 - y) / 0.50, 0, 1);
+    if (y > -0.34 && abs(x - curva) < max(0.036, ancho)) return true;
+    // Prolongación diagonal del tatuaje sobre el cuello hacia el pecho.
+    const cuelloX = 0.22 + (0.05 - y) * 0.22;
+    return y <= -0.30 && y > -1.15 && z > -0.05 && abs(x - cuelloX) < 0.085;
+  };
+
   // ---- Poseidón: pelo y barba que ondean como bajo el agua, corona de puntas y el tridente al lado ----
 
   const faseMar = (x, y) => radial(x / 0.62, (y - 0.10) / 0.95) * 12 * finura + 2.1 * sin(y * 8 + abs(x) * 3) + 0.4;
@@ -355,6 +401,17 @@ const Dioses = (() => {
       materia: (cual, x, y, z) => {
         if (cual === 0 && y > -0.12 && y < 0.50 && z > 0.2 && cicatriz(x, y) < 0.016) return MATERIA.marca;
         return (cual === 0 && pintado(x, y, z)) || (cual === 3 && x > 0.10 && x < 0.30) ? MATERIA.pintura : undefined;
+      },
+    },
+    kratos_joven: {
+      clima: "ascuas", golpe: { quiebro: [0.30, 0.10, 0.06, 0.05, 0.04], letras: "0=0=", grueso: 1.15, ramas: 0,
+        arma: [[0, -1.2, -0.85, 1.2, 0.8], [0.16, 1.2, -0.85, -1.2, 0.8]] },
+      ojo: { x: -0.222, y: 0.158, z: 0.50, r: 0.150 },
+      piezas: [pieza(cabezaKratosJoven, ESFERA_ROSTRO, 1.12), pieza(cuello(0.34), [0, -0.95, -0.1, 1.3], 0.90),
+        pieza(arnesKratos, [0.1, -0.95, 0.16, 0.85], 0.96, MATERIA.metal)],
+      materia: (cual, x, y, z) => {
+        if (cual === 0 && y > -0.14 && y < 0.52 && z > 0.18 && cicatriz(x, y) < 0.016) return MATERIA.marca;
+        return ((cual === 0 || cual === 1) && pintadoJoven(x, y, z)) ? MATERIA.pintura : undefined;
       },
     },
     poseidon: {

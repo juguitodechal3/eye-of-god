@@ -51,7 +51,10 @@ El botón «Personalizar», o Ctrl y la coma, abre el menú. Lo que cambias se v
 |---|---|
 | Quién mira | Zeus, Kratos, Poseidón, Hades, Atenea, Odín, Anubis o «Al azar», que trae a uno cualquiera cada vez que abres. Cada uno tiene su cara, sus colores, su música y su golpe |
 | Colores | Los suyos o los de otro |
-| Letras del dibujo | Código, griego o binario |
+| Cómo se dibuja | ASCII (hecho de letras) o Renderizado (retratos fotorrealistas 4K incluidos localmente en `programa/web/modelos/`, con paralaje, iluminación dinámica, ojo vivo y rayos continuos, también en la intro) |
+| Versión de Kratos | Joven (Esparta, afeitado, tatuaje carmesí y arnés) o Nórdico (clásico con barba completa) |
+| Intro | 4 cinemáticas (en Renderizado y en ASCII): Tormenta, Eclipse, Forja o Grieta. Y si sale al abrir |
+| Letras del dibujo | Código, griego o binario (en modo ASCII) |
 | Tormenta | En calma, normal o desatada |
 | Sonido | La música, los truenos, un trueno con cada hallazgo mientras escanea y el volumen. O nada |
 | Textos | La frase de la intro y la palabra que gira en el halo |
@@ -175,6 +178,11 @@ En la ventana está todo en «Repasar». En la terminal, cada fallo lleva un nú
 | `eyeofgod marcar CARPETA NUMERO reportado` | Apunta que ya lo has enviado. Con `falso` se aparta al final del informe y deja de contar; con `nada` se quita la marca. `--nota "texto"` guarda lo que quieras recordar. Sin número, enseña lo marcado. Vale para todos los escaneos de ese programa |
 | `eyeofgod comparar CARPETA` | Qué hay nuevo y qué ya no está desde el escaneo anterior. Con dos carpetas, compara esas dos. Lo que no se ha vuelto a mirar se dice aparte: que no salga no quiere decir que esté arreglado |
 | `eyeofgod reporte CARPETA NUMERO` | Escribe el fallo listo para pegar en HackerOne, Bugcrowd y similares, con los pasos para repetirlo. Con `--ingles`, en inglés, también los pasos y la prueba. La gravedad CVSS es orientativa: revísala. Las cookies y claves de la orden salen tapadas |
+| `eyeofgod exportar CARPETA` | Exporta los hallazgos con `--formato sarif` (por defecto, compatible con GitHub Security), `json` o `csv`. Con `--salida FICHERO` los guarda con permisos 600 |
+| `eyeofgod grafo CARPETA` | Genera `grafo.html`, un grafo de ataque interactivo autocontenido con subdominios, IPs, puertos, sitios, hallazgos y ruta crítica |
+| `eyeofgod importar FICHERO` | Extrae hosts, métodos, rutas y parámetros desde un esquema OpenAPI/Swagger JSON o colección Postman v2.1 (`--salida` para guardar la lista) |
+
+En la ventana de inicio también tienes **perfiles rápidos** (*Rápido*, *Bug Bounty*, *Laboratorio* y *Auditoría*) que rellenan permiso, modo, ritmo y opciones de un clic.
 
 ### El dios habla
 
@@ -190,6 +198,7 @@ eyeofgod preguntar resultados/acme/2026-12-30_120000 "¿por dónde empiezo?"
 | `claude` | El programa Claude Code de este equipo, con tu cuenta | A Anthropic, y gasta de tu plan |
 | `api` | Claude con tu clave. Hace falta el paquete `python-anthropic` y entrar con `ant auth login` o poner `ANTHROPIC_API_KEY` ([programa `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) | A la API de Anthropic, que se paga aparte. Guarda lo enviado 30 días |
 | `ollama` | Un modelo que tengas en Ollama | A ningún sitio |
+| `compat` | Una API compatible con OpenAI (LM Studio, vLLM, Groq, OpenAI…) configurada con `EYEOFGOD_IA_URL`, y opcionalmente `EYEOFGOD_IA_CLAVE` y `EYEOFGOD_IA_MODELO` | Al servidor que indiques |
 
 Antes de que nada salga se tapan las contraseñas y claves encontradas, y se cambian los dominios, las direcciones, los correos y los usuarios. El principio de los nombres (`dev`, `correo`…) y lo que llevan escrito los ficheros sospechosos sí va, porque sin eso no puede opinar. Una IA se equivoca: comprueba lo que diga antes de darlo por bueno.
 
@@ -199,7 +208,7 @@ Antes de que nada salga se tapan las contraseñas y claves encontradas, y se cam
 eyeofgod vigilar acme.txt --cada 1d
 ```
 
-Repite el escaneo él solo cada día y te avisa en el escritorio **solo si aparece un fallo nuevo**. `--cada` admite 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d y 7d. Si el equipo estaba apagado a esa hora, lo hace al encenderse.
+Repite el escaneo él solo cada día y te avisa en el escritorio **solo si aparece un fallo nuevo**. `--cada` admite 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d y 7d. Si el equipo estaba apagado a esa hora, lo hace al encenderse. Si defines `EYEOFGOD_WEBHOOK`, también envía un aviso JSON sin URLs completas (compatible con Discord, Slack, genérico o Telegram con `EYEOFGOD_TELEGRAM_CHAT`).
 Usa un temporizador de systemd de tu usuario, sin permisos de administrador: escribe dos ficheros, dice cuáles, y `eyeofgod vigilar acme.txt --dejar` los borra. `eyeofgod vigilar` a secas enseña qué se vigila y cuándo toca.
 Nunca envía formularios ni hace pruebas que cambien cosas. El aviso lo manda `escanear --avisar`, que también puedes usar tú.
 
@@ -278,7 +287,8 @@ Están hechos para este programa y salen de código, sin ficheros de nadie:
 
 | Qué | De dónde sale |
 |---|---|
-| Los dioses en movimiento | `ojodedios/programa/web/dioses.js` |
+| Los dioses en movimiento (ASCII) | `ojodedios/programa/web/dioses.js` y `arte.js` |
+| Los dioses y la intro renderizados | `ojodedios/programa/web/render.js` |
 | Los del informe y la terminal | `python3 taller/retratos.py`, que los retrata |
 | La música y los truenos | `ojodedios/programa/web/sonido.js`, que los calcula al abrir |
 | Lapidaria, la letra de los titulares | `python3 taller/letra.py`, que la dibuja |

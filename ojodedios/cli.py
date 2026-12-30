@@ -20,11 +20,12 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__, comparacion as cambios, escaneo, examen, externas, gustos, hosts, informe, marcas, programas, vigilar
+from . import __version__, comparacion as cambios, escaneo, examen, externas, gustos, hosts, importar, informe, marcas, programas, vigilar
 from .alcance import Alcance, ErrorAlcance, es_ip
 from .consola import Consola
 from .dns import leer_servidor
 from .escaneo import RITMO, ErrorUso, SinPermiso, cargar
+from .informe import exportar as exp_informe, grafo as grafo_informe
 from .informe.texto import PROGRAMA, SEVERIDAD, comparacion, fallos_de, fecha, frase, orden_ojo, presentacion, sin_fallos
 from .informe.reporte import reporte
 from .modelo import SEVERIDADES, Estado, Hallazgo, cuenta, limpiar
@@ -181,6 +182,16 @@ def _analizador() -> argparse.ArgumentParser:
     r.add_argument("carpeta", metavar="CARPETA", type=Path, help="la que creó el escaneo")
     r.add_argument("numero", metavar="NUMERO", help="el del fallo: sale en el informe")
     r.add_argument("--ingles", action="store_true", help="en inglés")
+    ex = orden("exportar", _exportar, "exporta un escaneo a SARIF 2.1.0, JSON estructurado o CSV")
+    ex.add_argument("carpeta", metavar="CARPETA", type=Path, help="la que creó el escaneo")
+    ex.add_argument("--formato", choices=exp_informe.FORMATOS, default="sarif", help="sarif, json o csv (sarif)")
+    ex.add_argument("--salida", metavar="FICHERO", type=Path, help="dónde guardarlo; si no, sale por pantalla")
+    gr = orden("grafo", _grafo, "genera un grafo interactivo en HTML con activos, puertos, sitios y hallazgos")
+    gr.add_argument("carpeta", metavar="CARPETA", type=Path, help="la que creó el escaneo")
+    gr.add_argument("--salida", metavar="FICHERO", type=Path, help="dónde guardarlo (grafo.html dentro de la carpeta)")
+    im = orden("importar", _importar, "extrae hosts, rutas y parámetros de un esquema OpenAPI/Swagger JSON o colección Postman")
+    im.add_argument("fichero", metavar="FICHERO", type=Path, help="fichero JSON de OpenAPI/Swagger o Postman")
+    im.add_argument("--salida", metavar="FICHERO", type=Path, help="dónde escribir las rutas extraídas")
     p = orden("preguntar", _preguntar, "el dios te cuenta lo que ha visto en un escaneo, o contesta a tu pregunta")
     p.add_argument("carpeta", metavar="CARPETA", type=Path, help="la que creó el escaneo")
     p.add_argument("pregunta", metavar="PREGUNTA", nargs="*", help="lo que quieras saber; sin ella, un resumen")
@@ -474,12 +485,54 @@ def _comparar(pedido: argparse.Namespace, consola: Consola) -> int:
             consola.linea(f"{titulo}: {', '.join(limpiar(x, 120) for x in cosas[:20])}" + (f" y {len(cosas) - 20} más" if len(cosas) > 20 else ""))
     if not (c.nuevos or c.idos or c.sin_mirar or any(cosas for _, cosas in listas)):
         consola.linea("Todo sigue igual.")
+    if pedido.otra:
+        fn, fi, fc = cambios.comparar_fotos(pedido.otra, carpeta)
+        for et, lst in (("Capturas nuevas", fn), ("Capturas quitadas", fi), ("Capturas cambiadas", fc)):
+            if lst:
+                consola.linea(f"{et}: {', '.join(limpiar(x, 80) for x in lst[:15])}")
     return CORRECTO
 
 
 def _reporte(pedido: argparse.Namespace, _: Consola) -> int:
     _, estado = cargar(pedido.carpeta)
     sys.stdout.write(reporte(_el_fallo(estado, pedido.numero), estado, pedido.ingles))
+    return CORRECTO
+
+
+def _exportar(pedido: argparse.Namespace, consola: Consola) -> int:
+    carpeta, estado = cargar(pedido.carpeta)
+    if pedido.salida:
+        destino = exp_informe.guardar(estado, pedido.formato, pedido.salida, carpeta)
+        consola.linea(f"Exportado ({pedido.formato}): {destino}")
+    else:
+        sys.stdout.write(exp_informe.exportar(estado, pedido.formato, carpeta))
+    return CORRECTO
+
+
+def _grafo(pedido: argparse.Namespace, consola: Consola) -> int:
+    carpeta, estado = cargar(pedido.carpeta)
+    destino = pedido.salida or (carpeta / "grafo.html")
+    grafo_informe.guardar(estado, destino, carpeta)
+    consola.linea(f"Grafo interactivo escrito: {destino}")
+    return CORRECTO
+
+
+def _importar(pedido: argparse.Namespace, consola: Consola) -> int:
+    if not pedido.fichero.is_file():
+        raise ErrorUso(f"no existe el fichero «{pedido.fichero}»")
+    try:
+        esquema = importar.importar_fichero(pedido.fichero)
+    except ValueError as e:
+        raise ErrorUso(f"{pedido.fichero}: {e}") from None
+    lineas = [f"{r.metodo} {r.url}" + (f"  ?{','.join(r.parametros)}" if r.parametros else "") for r in esquema.rutas]
+    if pedido.salida:
+        from .modelo import escribir_privado
+        escribir_privado(pedido.salida, "\n".join(lineas) + ("\n" if lineas else ""))
+        consola.linea(f"Importado ({esquema.tipo}): {cuenta(len(esquema.rutas), 'ruta', 'rutas')} y {cuenta(len(esquema.hosts), 'host', 'hosts')} -> {pedido.salida}")
+    else:
+        consola.linea(f"# {esquema.tipo}: {cuenta(len(esquema.rutas), 'ruta', 'rutas')}, hosts: {', '.join(esquema.hosts) or 'ninguno'}")
+        for linea in lineas:
+            consola.linea(linea)
     return CORRECTO
 
 

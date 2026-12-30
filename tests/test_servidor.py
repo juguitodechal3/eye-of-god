@@ -406,7 +406,7 @@ class Paginas(ConServidor):
         self.assertEqual(len(ids), len(set(ids)))
 
     def test_ningun_dato_se_pinta_como_html(self):
-        for fichero in ("programa.js", "charla.js", "panel.js", "arte.js"):
+        for fichero in ("programa.js", "charla.js", "panel.js", "arte.js", "render.js"):
             codigo = self.pedir("GET", f"/{fichero}")[2].decode()
             self.assertNotRegex(codigo, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function")
 

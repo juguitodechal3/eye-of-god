@@ -7,6 +7,7 @@ siempre ganan y, ante la duda, la respuesta es «no».
 from __future__ import annotations
 
 import ipaddress
+import math
 import posixpath
 import re
 from dataclasses import dataclass
@@ -289,7 +290,7 @@ class Alcance:
                 self.ritmo = float(valor)
             except ValueError:
                 self.ritmo = 0
-            if self.ritmo <= 0:
+            if not math.isfinite(self.ritmo) or self.ritmo <= 0:
                 raise ErrorAlcance("«@ritmo» son peticiones por segundo, por ejemplo «@ritmo: 5»")
         else:
             raise ErrorAlcance(f"no conozco la directiva «@{nombre}»")

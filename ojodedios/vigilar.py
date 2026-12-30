@@ -139,6 +139,31 @@ def avisar(e: Estado, carpeta: Path) -> None:
     if orden := shutil.which("notify-send"):
         with suppress(OSError, subprocess.TimeoutExpired):
             subprocess.run([orden, "--app-name=Eye of God", "--", f"Eye of God: {limpiar(e.programa, 60)}", _sin_direcciones(texto)], timeout=10, capture_output=True)
+    if webhook := os.environ.get("EYEOFGOD_WEBHOOK", "").strip():
+        enviar_webhook(webhook, f"Eye of God: {limpiar(e.programa, 60)}", _sin_direcciones(texto))
+
+
+def enviar_webhook(url: str, titulo: str, texto: str) -> bool:
+    """Envía un aviso JSON a un webhook HTTPS/HTTP (Discord, Slack, Telegram o genérico). Nunca lanza."""
+    import json
+    import urllib.request
+    from urllib.parse import urlsplit
+    partes = urlsplit(url)
+    if partes.scheme not in ("http", "https") or not partes.hostname:
+        return False
+    mensaje = f"{titulo}\n{texto}"
+    if "discord.com" in partes.hostname or "discordapp.com" in partes.hostname:
+        carga = {"content": mensaje}
+    elif "api.telegram.org" in partes.hostname and (chat := os.environ.get("EYEOFGOD_TELEGRAM_CHAT", "").strip()):
+        carga = {"chat_id": chat, "text": mensaje}
+    else:
+        carga = {"text": mensaje, "title": titulo, "body": texto}
+    req = urllib.request.Request(url, data=json.dumps(carga).encode(), headers={"Content-Type": "application/json", "User-Agent": "EyeOfGod"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return 200 <= getattr(r, "status", 200) < 300
+    except OSError:
+        return False
 
 
 def _sin_direcciones(texto: str) -> str:

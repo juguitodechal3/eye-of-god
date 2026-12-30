@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import queue
 import threading
@@ -203,7 +204,7 @@ class Contexto:
         ejecutor = ThreadPoolExecutor(max(1, min(hilos or self.opciones.hilos, len(elementos))))
         try:
             for elemento in elementos:
-                ejecutor.submit(trabajo, elemento)
+                ejecutor.submit(contextvars.copy_context().run, trabajo, elemento)
             for hechos in range(1, len(elementos) + 1):
                 while True:
                     if self.cancelado.is_set():

@@ -40,7 +40,7 @@ recompensas y redes propias. Lo usa una persona que habla español, sobre todo d
 - Ninguna sale a internet, abre ventanas, suena, ni toca la configuración de la persona (`~/.config`, systemd, `/etc`):
   carpetas temporales y programas falsos en el `PATH`.
 - `tests.test_cli.Guia` exige que cada orden, opción y fase esté nombrada en `README.md`.
-- `eyeofgod examen` es la nota del programa: 18 fallos plantados y sus gemelos sanos. Nunca puede bajar ni dar falsas alarmas.
+- `eyeofgod examen` es la nota del programa: 30 fallos plantados (27 sin navegador y 3 con él) y sus gemelos sanos. Nunca puede bajar ni dar falsas alarmas.
 
 ## Mapa
 

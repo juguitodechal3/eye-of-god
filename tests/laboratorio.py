@@ -281,13 +281,42 @@ def por_socks(proxy, host, puerto, orden=1):
 
 
 def certificado(carpeta, cn="ojo.test", sans=("DNS:ojo.test",), desde="20260101000000Z", hasta="20360101000000Z"):
-    """Crea un certificado autofirmado y devuelve (ruta_cert, ruta_clave)."""
+    """Crea un certificado autofirmado y devuelve (ruta_cert, ruta_clave). Compatible con OpenSSL 3.0+."""
+    from datetime import datetime, timezone
     cert, clave = Path(carpeta) / f"{cn}.pem", Path(carpeta) / f"{cn}.key"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
-         "-keyout", str(clave), "-out", str(cert), "-subj", f"/O=Laboratorio/CN={cn}",
-         "-not_before", desde, "-not_after", hasta, "-addext", "subjectAltName=" + ",".join(sans)],
-        check=True, capture_output=True)
+    orden = [
+        "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+        "-keyout", str(clave), "-out", str(cert), "-subj", f"/O=Laboratorio/CN={cn}",
+        "-addext", "subjectAltName=" + ",".join(sans),
+    ]
+    res = subprocess.run([*orden, "-not_before", desde, "-not_after", hasta], capture_output=True)
+    if res.returncode != 0:
+        # OpenSSL < 3.2 no admite -not_before/-not_after en req; ca/x509 sí admite -days en 3.0.x.
+        t_hasta = datetime.strptime(hasta, "%Y%m%d%H%M%SZ").replace(tzinfo=timezone.utc)
+        ahora = datetime.now(timezone.utc)
+        if t_hasta <= ahora:
+            # Certificado caducado usando openssl ca temporal con -startdate/-enddate.
+            ca_dir = Path(carpeta) / f".ca_{cn}"
+            ca_dir.mkdir(exist_ok=True)
+            (ca_dir / "index.txt").write_text("")
+            (ca_dir / "serial").write_text("01\n")
+            csr = Path(carpeta) / f"{cn}.csr"
+            ext = ca_dir / "ext.cnf"
+            ext.write_text(f"subjectAltName={','.join(sans)}\n")
+            cnf = ca_dir / "ca.cnf"
+            cnf.write_text(
+                f"[ca]\ndefault_ca=d\n[d]\ndir={ca_dir}\ndatabase={ca_dir}/index.txt\n"
+                f"new_certs_dir={ca_dir}\nserial={ca_dir}/serial\ncertificate={cert}\nprivate_key={clave}\n"
+                "default_md=sha256\npolicy=p\nunique_subject=no\n[p]\ncommonName=supplied\norganizationName=optional\n"
+            )
+            subprocess.run([*orden, "-days", "365"], check=True, capture_output=True)
+            subprocess.run(["openssl", "req", "-new", "-key", str(clave), "-subj", f"/O=Laboratorio/CN={cn}", "-out", str(csr)], check=True, capture_output=True)
+            subprocess.run(["openssl", "ca", "-batch", "-config", str(cnf), "-extfile", str(ext),
+                            "-startdate", desde[2:], "-enddate", hasta[2:], "-in", str(csr), "-out", str(cert)],
+                           check=True, capture_output=True)
+        else:
+            dias = max(1, (t_hasta - ahora).days)
+            subprocess.run([*orden, "-days", str(dias)], check=True, capture_output=True)
     return str(cert), str(clave)
 
 

@@ -250,6 +250,32 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
       perdonar("detalle");
     }
   });
+  const PERFILES = {
+    rapido:      { permiso: "mio",         modo: "normal",   puertos: false, formularios: false, tocar: false, ritmo: "15" },
+    recompensas: { permiso: "recompensas", modo: "normal",   puertos: true,  formularios: false, tocar: false, ritmo: "5" },
+    laboratorio: { permiso: "laboratorio", modo: "normal",   puertos: true,  formularios: true,  tocar: true,  ritmo: "20" },
+    auditoria:   { permiso: "encargo",     modo: "profundo", puertos: true,  formularios: true,  tocar: false, ritmo: "8" },
+  };
+  de("perfiles").addEventListener("click", ({ target }) => {
+    const boton = target.closest("button[data-perfil]");
+    const cfg = boton && PERFILES[boton.dataset.perfil];
+    if (!cfg) return;
+    const pRadio = pedido.querySelector(`input[name="permiso"][value="${cfg.permiso}"]`);
+    if (pRadio) {
+      pRadio.checked = true;
+      pRadio.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const mRadio = pedido.querySelector(`input[name="modo"][value="${cfg.modo}"]`);
+    if (mRadio) mRadio.checked = true;
+    for (const c of ["puertos", "formularios", "tocar"]) quiso[c] = cfg[c];
+    pedido.elements.ritmo.value = cfg.ritmo;
+    if (cfg.permiso === "recompensas" && !de("parte").hidden) {
+      const sub = pedido.querySelector('input[name="subdominios"][value="si"]');
+      if (sub) sub.checked = true;
+    }
+    repasarCasillas();
+    explicar();
+  });
   pedido.addEventListener("submit", async (suceso) => {
     suceso.preventDefault();
     for (const caja of pedido.querySelectorAll(".fallo")) escribir(caja, "");
@@ -413,6 +439,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
   const castigar = (criticos) => {
     const { titulo, lugar } = criticos.at(-1), que = criticos.length > 1 ? `${criticos.length} fallos críticos` : titulo;
     ojo.castigar(lugar);
+    ojo.emocion?.("critica", 6);
     if (gustos.truenos || gustos.avisos) son.castigar(mira);
     escribir(de("novedades"), `Crítico: ${que}`);
     if (pantalla === "vivo") firmar(que);
@@ -519,9 +546,10 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
 
   // ---- la charla con el dios ----
 
-  const FUERA = ["claude", "api"]; // las que se llevan algo a otro sitio
+  const FUERA = ["claude", "api", "compat"]; // las que se llevan algo a otro sitio
   let abierto = {}, conCharla = false, voces = null; // el informe que se ve ({ id, informe, programa }), si el dios está a su lado y quién puede pensar por él
   const charla = Charla.montar({ de, crear, escribir, pedir, averia, alHablar(piensa, dicho) {
+    ojo.hablar(piensa, dicho);
     if (piensa && dicho && !vivo?.trabaja) ojo.poner({ texto: `${dicho.slice(-160).replace(/\s+/g, " ")} ` }); // lo que dice gira a su alrededor
   } });
   const verCharla = () => {
@@ -607,15 +635,17 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     if (!dioses) return;
     const dios = dioses[mira];
     document.documentElement.dataset.colores = colores();
-    ojo.poner({ dios: mira, colores: colores(), letras: gustos.letras, tormenta: gustos.tormenta });
+    document.documentElement.dataset.aspecto = gustos.aspecto ?? "ascii";
+    ojo.poner({ dios: mira, colores: colores(), letras: gustos.letras, aspecto: gustos.aspecto ?? "ascii", kratos: gustos.kratos ?? "joven", cinematica: gustos.cinematica ?? "tormenta", tormenta: gustos.tormenta });
     son.poner(gustos);
-    de("ojo").setAttribute("aria-label", `Retrato de ${dios.nombre}, hecho de letras y con un solo ojo vivo`);
+    de("ojo").setAttribute("aria-label", gustos.aspecto === "render" ? `Retrato de ${dios.nombre}, renderizado en relieve y con un solo ojo vivo` : `Retrato de ${dios.nombre}, hecho de letras y con un solo ojo vivo`);
     escribir(de("quien"), dios.nombre);
     escribir(de("quien-habla"), dios.nombre);
     escribir(de("hablar"), `Hablar con ${dios.nombre}`);
     escribir(de("lema"), gustos.lema || dios.lema);
     firmar();
     mando.elements.lema.placeholder = dios.lema;
+    if (gustos.aspecto === "render" && pantalla === "personalizar") pintarRetratos();
   };
   /* Al momento, y todavía sin guardar. */
   const probar = (cambios) => {
@@ -644,11 +674,22 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
   const retratar = ({ letras, tintas }) => crear("svg", { class: "retrato", viewBox: `0 0 ${letras[0].length * 6} ${letras.length * 12}`, "aria-hidden": "true" }, ...letras.flatMap((fila, f) =>
     [...tintas[f].matchAll(/([^0])\1*/g)].map(({ 0: tramo, 1: tinta, index }) =>
       crear("text", { class: `t${tinta}`, x: index * 6, y: f * 12 + 9, textLength: tramo.length * 6 }, fila.slice(index, index + tramo.length)))));
+  const pintarRetratos = () => {
+    if (typeof Render === "undefined") return;
+    const versionKratos = gustos.kratos === "joven" && Dioses.kratos_joven ? "kratos_joven" : "kratos";
+    for (const lienzo of de("panteon").querySelectorAll("canvas.retrato-render")) {
+      const cual = lienzo.dataset.dios === "kratos" ? versionKratos : lienzo.dataset.dios;
+      if (lienzo.dataset.listo === cual) continue;
+      const estilo = getComputedStyle(lienzo.parentElement);
+      Render.retratar(lienzo, cual, Arte.tenir((nombre) => estilo.getPropertyValue(nombre)));
+      lienzo.dataset.listo = cual;
+    }
+  };
   const muestra = () => crear("i", { class: "muestra", "aria-hidden": "true" });
   const llenarPanteon = () => {
     if (de("panteon").children.length > 1 || !dioses) return;
     const todos = Object.entries(dioses);
-    de("panteon").append(...todos.map(([clave, d]) => crear("label", { class: "mira dios", title: d.titulo, "data-colores": clave }, retratar(d), crear("input", { type: "radio", name: "dios", value: clave }), crear("b", null, d.nombre))));
+    de("panteon").append(...todos.map(([clave, d]) => crear("label", { class: "mira dios", title: d.titulo, "data-colores": clave }, retratar(d), clave in Dioses && crear("canvas", { class: "retrato-render", "data-dios": clave, "aria-hidden": "true" }), crear("input", { type: "radio", name: "dios", value: clave }), crear("b", null, d.nombre))));
     de("paletas").append(...[["suyos", { nombre: "Los suyos" }], ...todos.filter(([clave]) => clave in Dioses)].map(([clave, d]) =>
       crear("label", { "data-colores": clave !== "suyos" && clave }, crear("input", { type: "radio", name: "colores", value: clave }), crear("span", null, d.nombre, muestra()))));
   };
@@ -665,6 +706,10 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     volumen.style.setProperty("--lleno", `${volumen.value}%`);
     volumen.setAttribute("aria-valuetext", `${volumen.value} %`);
     for (const campo of ["musica", "truenos", "avisos", "volumen"]) mando.elements[campo].disabled = silencio.checked;
+    const enRender = gustos.aspecto === "render";
+    de("letras-caja").toggleAttribute("data-apagado", enRender);
+    for (const radio of mando.elements.letras) radio.disabled = enRender;
+    de("kratos-caja").hidden = mira !== "kratos";
     de("modelo-caja").hidden = ["nada", "reglas"].includes(gustos.voz);
     contarAdonde();
   };
@@ -674,6 +719,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     llenarPanteon();
     rellenar();
     ir("personalizar");
+    if (gustos.aspecto === "render") pintarRetratos();
     escribirHalo("");
     document.title = nombre;
   };

@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/tema.css">
 <link rel="stylesheet" href="/programa.css">
 <script src="/dioses.js" defer></script>
+<script src="/render.js" defer></script>
 <script src="/arte.js" defer></script>
 <script src="/sonido.js" defer></script>
 <script src="/charla.js" defer></script>
@@ -73,6 +74,14 @@
   <button id="traer" type="button" hidden>Traer sus objetivos</button>
   <div id="traido" aria-live="polite" hidden></div>
   <p id="error-leido" class="fallo" role="alert"></p>
+
+  <div id="perfiles" role="group" aria-label="Perfiles rápidos">
+    <span>Perfiles:</span>
+    <button type="button" data-perfil="rapido">Rápido</button>
+    <button type="button" data-perfil="recompensas">Bug Bounty</button>
+    <button type="button" data-perfil="laboratorio">Laboratorio</button>
+    <button type="button" data-perfil="auditoria">Auditoría</button>
+  </div>
 
   <fieldset class="opciones tres">
     <legend>¿Hasta dónde?</legend>
@@ -202,7 +211,27 @@
     <legend>¿Con qué colores?</legend>
   </fieldset>
 
-  <fieldset class="opciones tres">
+  <fieldset class="opciones dos">
+    <legend>¿Cómo se dibuja?</legend>
+    <label><input type="radio" name="aspecto" value="ascii"><span>ASCII <small>Esculturas hechas de letras, como una terminal.</small></span></label>
+    <label><input type="radio" name="aspecto" value="render"><span>Renderizado <small>Premium 4K: relieve, luz, reflejos y rayos continuos.</small></span></label>
+  </fieldset>
+
+  <fieldset id="kratos-caja" class="opciones dos" hidden>
+    <legend>¿Qué versión de Kratos?</legend>
+    <label><input type="radio" name="kratos" value="joven"><span>Joven (Esparta) <small>Afeitado, mandíbula afilada, tatuaje carmesí y arnés.</small></span></label>
+    <label><input type="radio" name="kratos" value="nordico"><span>Nórdico <small>El clásico, con barba completa.</small></span></label>
+  </fieldset>
+
+  <fieldset class="opciones dos">
+    <legend>¿Qué intro quieres ver?</legend>
+    <label><input type="radio" name="cinematica" value="tormenta"><span>Tormenta <small>Relámpagos del cielo y forja clásica.</small></span></label>
+    <label><input type="radio" name="cinematica" value="eclipse"><span>Eclipse <small>Corona solar ardiente y despertar.</small></span></label>
+    <label><input type="radio" name="cinematica" value="forja"><span>Forja <small>Ascuas, oleada de magma y golpe de yunque.</small></span></label>
+    <label><input type="radio" name="cinematica" value="grieta"><span>Grieta <small>Fisura dimensional con fallo cromático.</small></span></label>
+  </fieldset>
+
+  <fieldset id="letras-caja" class="opciones tres">
     <legend>¿Con qué letras?</legend>
     <label><input type="radio" name="letras" value="codigo"><span>Código <small>a#%8W@~+*</small></span></label>
     <label><input type="radio" name="letras" value="griego"><span>Griego <small>αεπξψΩΦτλ</small></span></label>
@@ -237,6 +266,7 @@
     <label><input type="radio" name="voz" value="claude"><span>Claude <small>El programa, con tu cuenta.</small></span></label>
     <label><input type="radio" name="voz" value="api"><span>Claude con clave <small>La API, que se paga aparte.</small></span></label>
     <label><input type="radio" name="voz" value="ollama"><span>Ollama <small>Una IA en este equipo.</small></span></label>
+    <label><input type="radio" name="voz" value="compat"><span>API compatible <small>LM Studio, vLLM, Groq, OpenAI (EYEOFGOD_IA_URL).</small></span></label>
     <label><input type="radio" name="voz" value="nada"><span>Que no hable</span></label>
     <p id="llega" aria-live="polite"></p>
     <p id="falta" class="destacado" hidden></p>

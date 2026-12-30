@@ -38,25 +38,25 @@ class Guardar(ConFichero):
         self.assertEqual(self.fichero.stat().st_mode & 0o777, 0o600)
 
     def test_todo_vuelve_tal_cual(self):
-        otros = Gustos(dios="odin", colores="hades", letras="griego", tormenta="desatada", halo="ñandú", lema="Ξίφος, ¿y qué?", intro=False, silencio=True, musica=False, truenos=False, avisos=True, volumen=0, voz="ollama", modelo="llama3.2:latest")
+        otros = Gustos(dios="odin", colores="hades", letras="griego", aspecto="render", kratos="nordico", cinematica="eclipse", tormenta="desatada", halo="ñandú", lema="Ξίφος, ¿y qué?", intro=False, silencio=True, musica=False, truenos=False, avisos=True, volumen=0, voz="ollama", modelo="llama3.2:latest")
         for campo in dataclasses.fields(Gustos):
             self.assertNotEqual(getattr(otros, campo.name), getattr(Gustos(), campo.name), "que ninguno se quede sin probar")
         self.assertEqual(gustos.cambiar(dataclasses.asdict(otros)), otros)
         self.assertEqual(gustos.cargar(), otros)
 
     def test_dos_cambios_a_la_vez_no_se_pisan(self):
-        cambios = [{"dios": "hades"}, {"volumen": 5}, {"letras": "binario"}, {"tormenta": "calma"}, {"avisos": True}, {"lema": "a"}, {"halo": "b"}, {"intro": False}]
+        cambios = [{"dios": "hades"}, {"volumen": 5}, {"letras": "binario"}, {"aspecto": "render"}, {"kratos": "nordico"}, {"cinematica": "grieta"}, {"tormenta": "calma"}, {"avisos": True}, {"lema": "a"}, {"halo": "b"}, {"intro": False}]
         hilos = [threading.Thread(target=gustos.cambiar, args=(c,)) for c in cambios]
         for h in hilos:
             h.start()
         for h in hilos:
             h.join()
-        self.assertEqual(gustos.cargar(), Gustos(dios="hades", volumen=5, letras="binario", tormenta="calma", avisos=True, lema="a", halo="b", intro=False))
+        self.assertEqual(gustos.cargar(), Gustos(dios="hades", volumen=5, letras="binario", aspecto="render", kratos="nordico", cinematica="grieta", tormenta="calma", avisos=True, lema="a", halo="b", intro=False))
 
 
 class Validar(ConFichero):
     def test_lo_que_no_vale_se_dice_y_no_se_guarda_nada(self):
-        for malo in ({"dios": "thor"}, {"dios": None}, {"dios": ["zeus"]}, {"colores": "verde"}, {"colores": AZAR}, {"letras": ""}, {"tormenta": 3}, {"volumen": 101}, {"volumen": -1}, {"volumen": "70"},
+        for malo in ({"dios": "thor"}, {"dios": None}, {"dios": ["zeus"]}, {"colores": "verde"}, {"colores": AZAR}, {"letras": ""}, {"aspecto": "3d"}, {"aspecto": 1}, {"kratos": "viejo"}, {"kratos": True}, {"cinematica": "laser"}, {"cinematica": 2}, {"tormenta": 3}, {"volumen": 101}, {"volumen": -1}, {"volumen": "70"},
                      {"volumen": True}, {"volumen": 7.5}, {"volumen": float("nan")}, {"intro": 1}, {"silencio": "no"}, {"halo": 7}, {"lema": "x" * 500}, {"nada": 1}, {"__class__": 1}, {"dios": "kratos", "volumen": 1000}):
             with self.subTest(malo):
                 with self.assertRaises(ValueError) as fallo:
