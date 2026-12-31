@@ -314,3 +314,8 @@ Están hechos para este programa y salen de código, sin ficheros de nadie:
 | Lapidaria, la letra de los titulares | `python3 taller/letra.py`, que la dibuja |
 
 Kratos es un personaje de God of War, de Sony. Aquí está esculpido letra a letra para uso personal.
+
+## Licencia
+
+Distribuido bajo la [licencia MIT](LICENSE). Úsalo únicamente en activos propios o con autorización expresa por escrito.
+
