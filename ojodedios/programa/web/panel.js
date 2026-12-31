@@ -70,7 +70,35 @@ const Panel = (() => {
       const { fallos: todos, faltan } = await ver("fallos");
       if (!todos.length) return [parrafo("Este escaneo no encontró ningún fallo.")];
       const cuenta = parrafo(contar(todos));
-      return [cuenta, crear("ul", { class: "fallos" }, ...todos.map((f) => deRepasar(f, () => escribir(cuenta, contar(todos))))), faltan > 0 && parrafo(`Aquí no caben todos: en el informe hay ${faltan} más.`)];
+      const texto = crear("input", { type: "search", placeholder: "Filtrar por título, URL o nota", "aria-label": "Filtrar hallazgos", autocomplete: "off" });
+      const sevs = crear("select", { "aria-label": "Filtrar por gravedad" },
+        crear("option", { value: "" }, "Todas las gravedades"),
+        ...[["critica", "Crítica"], ["alta", "Alta"], ["media", "Media"], ["baja", "Baja"], ["info", "Info"]].map(([v, t]) => crear("option", { value: v }, t)));
+      const est = crear("select", { "aria-label": "Filtrar por estado" },
+        crear("option", { value: "todos" }, "Todos los estados"),
+        ...Object.entries(MARCAS).map(([v, t]) => crear("option", { value: v }, t)));
+      const soloNuevos = crear("input", { type: "checkbox" });
+      let filas = [];
+      const aplicar = () => {
+        const q = texto.value.trim().toLowerCase(), s = sevs.value, e = est.value, nuevos = soloNuevos.checked;
+        const visibles = [];
+        for (const item of filas) {
+          const f = item.f;
+          const ok = (!q || `${f.titulo} ${f.donde} ${f.nota} ${f.corto}`.toLowerCase().includes(q))
+            && (!s || f.severidad === s)
+            && (e === "todos" || f.estado === e)
+            && (!nuevos || Boolean(f.nuevo));
+          item.nodo.hidden = !ok;
+          if (ok) visibles.push(f);
+        }
+        if (visibles.length === todos.length) escribir(cuenta, contar(todos));
+        else if (!visibles.length) escribir(cuenta, "Ningún hallazgo coincide con el filtro.");
+        else escribir(cuenta, `Mostrando ${visibles.length} de ${todos.length}. ${contar(visibles)}`);
+      };
+      filas = todos.map((f) => ({ f, nodo: deRepasar(f, aplicar) }));
+      for (const control of [texto, sevs, est, soloNuevos]) control.addEventListener("input", aplicar);
+      const barra = crear("div", { class: "filtros" }, texto, sevs, est, crear("label", { class: "filtro-check" }, soloNuevos, crear("span", null, "Solo nuevos")));
+      return [barra, cuenta, crear("ul", { class: "fallos" }, ...filas.map((item) => item.nodo)), faltan > 0 && parrafo(`Aquí no caben todos: en el informe hay ${faltan} más.`)];
     };
 
     // ---- qué ha cambiado ----

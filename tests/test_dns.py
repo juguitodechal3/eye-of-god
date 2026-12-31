@@ -1,4 +1,7 @@
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from ojodedios.dns import ErrorDNS, Resolutor, interpretar
 from tests.laboratorio import ServidorDNS
@@ -100,6 +103,35 @@ class Consultas(unittest.TestCase):
     def test_transferencia_rechazada(self):
         with ServidorDNS(ZONA) as cerrado:
             self.assertEqual(self.r.transferencia("ojo.test", "127.0.0.1", cerrado.puerto), [])
+
+
+class ALaVez(unittest.TestCase):
+    """Veinte hilos que quieren saber lo mismo."""
+    def todos(self, pregunta):
+        salida = threading.Barrier(20)
+        with ThreadPoolExecutor(20) as hilos:
+            return list(hilos.map(lambda _: (salida.wait(), pregunta())[1], range(20)))
+
+    def test_pregunta_uno_y_los_demas_esperan_su_respuesta(self):
+        with ServidorDNS(ZONA) as dns:
+            r = Resolutor([dns.direccion], hosts={})
+            self.assertEqual(self.todos(lambda: r.ips("ojo.test")), [["127.0.0.1"]] * 20)
+            self.assertEqual(len(dns.consultas), 1)
+            self.assertEqual(self.todos(lambda: r.comodin("comodin.ojo.test")), [{"127.0.0.9"}] * 20)
+            self.assertEqual(len(dns.consultas), 1 + 3)
+
+    def test_tambien_comparten_el_fallo_y_luego_se_vuelve_a_preguntar(self):
+        def falla():
+            with self.assertRaises(ErrorDNS):
+                r.consultar("ojo.test")
+        with ServidorDNS([], mudo=True) as mudo:
+            r = Resolutor([mudo.direccion], tiempo=0.2, intentos=2)
+            antes = time.monotonic()
+            self.todos(falla)
+            self.assertLess(time.monotonic() - antes, 2)  # si esperaran su turno para fallar, serían 8
+            self.assertEqual(len(mudo.consultas), 2)
+            falla()
+            self.assertEqual(len(mudo.consultas), 4)
 
 
 class Averias(unittest.TestCase):

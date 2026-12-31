@@ -136,6 +136,18 @@ _FRASES = (
     ("{} abrió por {} una dirección de este equipo que solo iba en esa petición y dice ser «{}»", "{} requested over {} an address of the tester's machine that was only sent in that request, and identifies itself as “{}”"),
     ("{} abrió por {} una dirección de este equipo que solo iba en esa petición", "{} requested over {} an address of the tester's machine that was only sent in that request"),
     ("nuclei puso ahí una dirección suya y el servidor la abrió por HTTP", "nuclei supplied an address of its own there and the server requested it over HTTP"),
+    ("plantilla {}; { }", "template {}; {}"),
+    ("acertó con «{}»; { }", "matched “{}”; {}"),
+    ("acertó con «{}»", "matched “{}”"),
+    ("leyó: {}; { }", "read: {}; {}"),
+    ("leyó: {}", "read: {}"),
+    ("contestó {} con la página «{}»; { }", "answered {} with the page “{}”; {}"),
+    ("contestó {} con {} bytes de tipo {}; { }", "answered {} with {} bytes of type {}; {}"),
+    ("contestó {}; { }", "answered {}; {}"),
+    ("contestó {} con la página «{}»", "answered {} with the page “{}”"),
+    ("contestó {} con {} bytes de tipo {}", "answered {} with {} bytes of type {}"),
+    ("contestó {}", "answered {}"),
+    ("completo en secretos.jsonl", "masked here, the tester has the full value"),
     ("plantilla {}; {}", "template {}; {}"),
     ("plantilla {}", "template {}"),
     # ---- cuentas y permisos ----
@@ -244,6 +256,7 @@ _DE_LOS_CVE = tuple((re.compile(es), en) for es, en in (
     (r"(\(\d[\d.]{0,4}), explotada en ataques reales\)", r"\1, exploited in real attacks)"), (r"(\(\d[\d.]{0,4}), con exploit publicado", r"\1, public exploit available"),
     (r"(\(\d[\d.]{0,4}(?:, public exploit available)?), (\d{1,3}) % de probabilidad de ataque en 30 días\)", r"\1, \2% chance of attack within 30 days)"), (r" … y (\d{1,4}) más$", r" … and \1 more")))
 _DE_LOS_LUGARES = tuple((re.compile(es), en) for es, en in ((r" y (\d{1,4}) sitios más", r" and \1 more sites"), (r" como «([^»]{1,200})»$", r" as “\1”")))
+_TAPADO = re.compile(r"(•\S{2} )\((\d{1,6}) caracteres\)")  # como lo escribe `enmascarar`
 _ABIERTO = re.compile(r"(\S{1,60}:\d{1,5}) abierto(?= |$)")
 # El detalle que solo dice el título, y cómo se dice.
 _TITULOS = ("Secreto en contenido público: {}", "Certificado con problemas: {}", "{} atiende por UDP sin autenticación", "{} atiende sin autenticación", "{} deja entrar sin contraseña", "{} atiende a la palabra de fábrica «{}»", "Gestión remota {} accesible",
@@ -274,7 +287,7 @@ def prueba_en_ingles(texto: str) -> str | None:
         return f"{_cambiar(_DE_LOS_CVE, lista)}; seen at {_cambiar(_DE_LOS_LUGARES, lugares)}"
     for es, en in _FRASES:
         if (huecos := _huecos(es, texto)) is not None and None not in (dichos := [_nuestro(x) if propio else x for x, propio in huecos]):
-            return en.format(*dichos)
+            return _TAPADO.sub(r"\1(\2 characters)", en.format(*dichos))
     return None
 
 

@@ -41,6 +41,13 @@ class Peticiones(ConServidor):
         self.assertEqual(s.peticiones[0].objetivo, "/tetera?a=1")
         self.assertEqual(s.peticiones[0].cabeceras["Host"], f"ojo.test:{s.puerto}")
 
+    def test_un_fichero_grande_no_se_copia_entero_con_cada_trozo(self):
+        s = self.servir(lambda p: (200, [], b"x" * 40_000_000))
+        antes = time.thread_time()  # solo lo que trabaja quien lee, no quien sirve
+        r = self.cliente().pedir(f"http://ojo.test:{s.puerto}/", limite=40_000_000)
+        self.assertLess(time.thread_time() - antes, 1)
+        self.assertEqual((len(r.cuerpo), r.truncado), (40_000_000, False))
+
     def test_envia_las_cabeceras_del_programa(self):
         s = self.servir(lambda p: (200, [], b""))
         self.cliente(cabeceras={"X-Bug-Bounty": "cazador", "User-Agent": "propio"}).pedir(f"http://ojo.test:{s.puerto}/")

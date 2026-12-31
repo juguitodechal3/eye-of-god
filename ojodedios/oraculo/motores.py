@@ -1,4 +1,4 @@
-"""Quién piensa por el dios: nadie, el programa «claude» de este equipo, la API de Claude u Ollama."""
+"""Quién piensa por el dios: nadie, el programa «claude», Ollama o una IA de fuera con tu clave (Claude, Gemini, Grok, OpenAI y las que hablan como ella)."""
 
 from __future__ import annotations
 
@@ -6,21 +6,24 @@ import http.client
 import importlib.util
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from .. import externas
+from .. import externas, gustos
 from ..modelo import limpiar
+from . import llaves
 
 OLLAMA = ("127.0.0.1", 11434)
 MODELO_API = "claude-opus-5-6"
 PLAZO = 300  # segundos para una respuesta entera
-_ENTRAR = "Entra con «ant auth login» en una terminal, o define ANTHROPIC_API_KEY, y vuelve a abrir el programa."
+_ENTRAR = "Pégala en «Personalizar», o entra con «ant auth login» en una terminal y vuelve a abrir el programa."
 
 
 class ErrorOraculo(Exception):
@@ -34,6 +37,8 @@ class Motor:
     hablar: Callable[[str, str, list[str], str, threading.Event], Iterator[str]] | None = None
     falta: Callable[[], str] = lambda: ""  # qué hace falta para usarlo; vacío si está listo
     tope: int = 80_000  # letras del escaneo que le caben
+    modelo: str = ""  # el que usa si no se elige otro
+    donde: str = ""  # la página donde se saca su clave
 
 
 def _en_orden(datos: str, charla: list[str]) -> list[dict]:
@@ -94,14 +99,18 @@ def _hay_paquete() -> bool:
 
 
 def _api(sistema: str, datos: str, charla: list[str], modelo: str, callar: threading.Event) -> Iterator[str]:
-    import anthropic  # pesa y casi nadie lo tiene: solo se carga si se ha elegido
-
     turnos = _en_orden(datos, charla)
     turnos[0]["content"] = [{"type": "text", "text": turnos[0]["content"], "cache_control": {"type": "ephemeral"}}]  # lo largo se paga una vez por charla
+    cuerpo = {"model": modelo or MODELO_API, "max_tokens": 16_000, "system": sistema, "messages": turnos, "output_config": {"effort": "medium"}}
+    if not _hay_paquete():
+        yield from _api_directa(cuerpo, callar)
+        return
+    import anthropic  # pesa y casi nadie lo tiene: solo se carga si se ha elegido
+
+    guardada = {"api_key": llaves.valor("api")} if llaves.puesta("api") == "guardada" else {}  # si no, el paquete sabe buscar la suya
     try:
-        with anthropic.Anthropic(timeout=PLAZO).beta.messages.stream(
-                model=modelo or MODELO_API, max_tokens=16_000, system=sistema, messages=turnos, output_config={"effort": "medium"},
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default") as corriente:
+        with anthropic.Anthropic(timeout=PLAZO, **guardada).beta.messages.stream(
+                **cuerpo, betas=["server-side-fallback-2026-07-01"], fallbacks="default") as corriente:
             for texto in corriente.text_stream:
                 if callar.is_set():
                     return
@@ -110,7 +119,7 @@ def _api(sistema: str, datos: str, charla: list[str], modelo: str, callar: threa
     except anthropic.RateLimitError:
         raise ErrorOraculo("Has llegado al límite de peticiones de la API de Claude. Espera un poco.") from None
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
-        raise ErrorOraculo(f"La API de Claude no te deja entrar. {_ENTRAR}") from None
+        raise ErrorOraculo(f"La API de Claude no te deja entrar: revisa tu clave. {_ENTRAR}") from None
     except anthropic.APIConnectionError:
         raise ErrorOraculo("No hay conexión con la API de Claude.") from None
     except anthropic.APIError as e:
@@ -119,10 +128,7 @@ def _api(sistema: str, datos: str, charla: list[str], modelo: str, callar: threa
         raise ErrorOraculo(f"Falta tu clave de la API de Claude. {_ENTRAR}" if "authentication" in str(e) else "El paquete «anthropic» de este equipo es antiguo: actualízalo.") from None
     except anthropic.AnthropicError:
         raise ErrorOraculo(f"Falta tu clave de la API de Claude. {_ENTRAR}") from None
-    if final == "refusal":
-        raise ErrorOraculo("Claude no ha querido contestar a eso. Pregúntalo de otra forma.")
-    if final == "max_tokens":
-        yield "\n\n(Se ha cortado aquí. Pregunta por lo que falta.)"
+    yield from _al_acabar(final)
 
 
 # ---- Ollama -------------------------------------------------------------------
@@ -162,64 +168,153 @@ def _pedir(c: http.client.HTTPConnection, metodo: str, ruta: str) -> dict:
     return json.loads(respuesta.read(5_000_000))
 
 
-# ---- API compatible con OpenAI (LM Studio, vLLM, Groq, OpenAI...) -------------
+# ---- las que se piden por internet con una clave --------------------------------
 
-def _url_compat() -> str:
-    return os.environ.get("EYEOFGOD_IA_URL", "").strip().rstrip("/")
+SITIOS = {"api": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta/openai", "grok": "https://api.x.ai/v1", "openai": "https://api.openai.com/v1"}
+_NO_HABLAN = re.compile(r"(?i)embed|image|imagen|veo|tts|audio|speech|whisper|dall-e|moderation|realtime|transcri|sora|live|video|robotics")
+_CORTADO = "\n\n(Se ha cortado aquí. Pregunta por lo que falta.)"
+
+
+def _sitio(voz: str) -> str:
+    return llaves.direccion() if voz == "compat" else SITIOS[voz]
+
+
+def _cabeceras(voz: str, clave: str) -> dict[str, str]:
+    if voz == "api":
+        return {"Content-Type": "application/json", "x-api-key": clave, "anthropic-version": "2026-10-21", "anthropic-beta": "server-side-fallback-2026-07-01"}
+    return {"Content-Type": "application/json", **({"Authorization": f"Bearer {clave}"} if clave else {})}
+
+
+@contextmanager
+def _abrir(voz: str, metodo: str, ruta: str, cuerpo: dict | None = None, plazo: float = PLAZO) -> Iterator[http.client.HTTPResponse]:
+    """La respuesta buena, sin seguir redirecciones: la clave solo va a su sitio. Todo lo que falle sale como ErrorOraculo."""
+    nombre, clave = MOTORES[voz].nombre, llaves.valor(voz)
+    try:
+        partes = urlsplit(llaves.comprobar_direccion(_sitio(voz), bool(clave)))
+    except ValueError as e:
+        raise ErrorOraculo(str(e)) from None
+    try:
+        clase = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
+        with closing(clase(partes.hostname, partes.port, timeout=plazo)) as c:
+            c.request(metodo, partes.path + ruta, json.dumps(cuerpo) if cuerpo else None, _cabeceras(voz, clave))
+            respuesta = c.getresponse()
+            if respuesta.status != 200:
+                raise _queja(nombre, respuesta.status, _motivo(respuesta.read(20_000), clave), (cuerpo or {}).get("model", ""))
+            yield respuesta
+    except TimeoutError:
+        raise ErrorOraculo(f"{nombre} tarda demasiado en contestar. Prueba otra vez.") from None
+    except OSError:
+        raise ErrorOraculo(f"No se puede conectar con {nombre}. Mira tu conexión.") from None
+    except (http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError):
+        raise ErrorOraculo(f"No se entiende lo que contesta {nombre}.") from None
+
+
+def _motivo(cuerpo: bytes | dict, clave: str) -> str:
+    """Lo que dice que ha pasado, sin la clave: hay quien la repite. Cada una lo cuenta a su manera."""
+    try:
+        dato = json.loads(cuerpo) if isinstance(cuerpo, bytes) else cuerpo
+        dato = dato[0] if isinstance(dato, list) else dato
+        error = dato.get("error") or dato
+        texto = str(error.get("message") or error) if isinstance(error, dict) else str(error)
+    except (ValueError, LookupError, AttributeError, RecursionError):
+        texto = cuerpo.decode(errors="replace") if isinstance(cuerpo, bytes) else ""
+    return limpiar(texto.replace(clave, "••••") if clave else texto, 240)
+
+
+def _queja(nombre: str, estado: int, dice: str, modelo: str) -> ErrorOraculo:
+    if estado == 403:
+        porque = "no te deja usarla: puede ser la clave, sus permisos o el saldo"
+    elif estado == 401 or estado == 400 and re.search(r"(?i)api[ _-]?key", dice):
+        porque = "no te deja entrar. Copia otra vez tu clave en «Personalizar»"
+    elif estado in (402, 429):
+        porque = "dice que has llegado a tu límite de uso o que no te queda saldo"
+    elif estado == 404:
+        porque = f"no tiene el modelo «{modelo}». Elige otro en «Personalizar»" if modelo else "no tiene ahí ninguna API. Revisa la dirección"
+    elif estado >= 500:
+        porque = "tiene problemas ahora mismo. Prueba en un rato"
+    else:
+        porque = "no ha aceptado la pregunta"
+    return ErrorOraculo(f"{nombre} {porque} (HTTP {estado}).{f' Dice: {dice}' if dice else ''}")
+
+
+def _sucesos(voz: str, ruta: str, cuerpo: dict, callar: threading.Event) -> Iterator[dict]:
+    """Cada dato que va mandando mientras habla."""
+    suelto, algo = b"", False
+    with _abrir(voz, "POST", ruta, cuerpo) as respuesta:
+        while not callar.is_set() and (linea := respuesta.readline(1_000_000)):
+            if not linea.startswith(b"data:"):
+                suelto += linea if len(suelto) < 20_000 else b""
+                continue
+            if (texto := linea[5:].strip()) == b"[DONE]":
+                return
+            dato = json.loads(texto)
+            if dato.get("error"):
+                raise ErrorOraculo(f"{MOTORES[voz].nombre} ha fallado. Dice: {_motivo(dato, llaves.valor(voz))}")
+            algo = True
+            yield dato
+        if not algo and not callar.is_set() and suelto.lstrip()[:1] in (b"{", b"["):  # hay quien falla con un 200 y sin transmitir nada
+            raise ErrorOraculo(f"{MOTORES[voz].nombre} no ha contestado. Dice: {_motivo(suelto, llaves.valor(voz))}")
+
+
+def _como_openai(voz: str) -> Callable[..., Iterator[str]]:
+    """Gemini, Grok y muchas más entienden lo mismo que OpenAI: solo cambian el sitio y la clave."""
+    def hablar(sistema: str, datos: str, charla: list[str], modelo: str, callar: threading.Event) -> Iterator[str]:
+        motor = MOTORES[voz]
+        if falta := motor.falta():
+            raise ErrorOraculo(falta)
+        if not (elegido := modelo or motor.modelo or os.environ.get("EYEOFGOD_IA_MODELO", "").strip()):
+            raise ErrorOraculo("Falta decir qué modelo. Escríbelo en «Personalizar».")
+        final = None
+        for dato in _sucesos(voz, "/chat/completions", {"model": elegido, "messages": [{"role": "system", "content": sistema}, *_en_orden(datos, charla)], "stream": True}, callar):
+            for opcion in (dato.get("choices") or [])[:1]:
+                if trozo := (opcion.get("delta") or {}).get("content"):
+                    yield str(trozo)
+                final = opcion.get("finish_reason") or final
+        if final == "content_filter":
+            raise ErrorOraculo(f"{motor.nombre} no ha querido contestar a eso. Pregúntalo de otra forma.")
+        if final == "length":
+            yield _CORTADO
+    return hablar
+
+
+_compat = _como_openai("compat")
+
+
+def _api_directa(cuerpo: dict, callar: threading.Event) -> Iterator[str]:
+    """La API de Claude sin su paquete, que casi nadie tiene: con la clave basta."""
+    final = None
+    for dato in _sucesos("api", "/messages", cuerpo | {"stream": True, "fallbacks": "default"}, callar):
+        delta = dato.get("delta") or {}
+        if delta.get("type") == "text_delta":
+            yield str(delta.get("text", ""))
+        final = delta.get("stop_reason") or final
+    yield from _al_acabar(final)
+
+
+def _al_acabar(final: str | None) -> Iterator[str]:
+    if final == "refusal":
+        raise ErrorOraculo("Claude no ha querido contestar a eso. Pregúntalo de otra forma.")
+    if final == "max_tokens":
+        yield _CORTADO
+
+
+def modelos(voz: object) -> list[str]:
+    """Los que se pueden usar con esa clave. De paso se sabe si la clave vale."""
+    if not isinstance(voz, str) or voz not in llaves.ENTORNO:
+        raise ErrorOraculo("Esa IA no usa clave.")
+    if not (llaves.direccion() if voz == "compat" else llaves.valor(voz)):
+        raise ErrorOraculo(f"Falta tu clave de {MOTORES[voz].nombre}." if voz != "compat" else _falta_compat())
+    with _abrir(voz, "GET", "/models?limit=1000" if voz == "api" else "/models", plazo=20) as respuesta:
+        nombres = {str(m.get("id") or "").removeprefix("models/") for m in json.loads(respuesta.read(5_000_000))["data"]}
+    return sorted(n for n in nombres if gustos.ES_MODELO.fullmatch(n) and len(n) <= gustos.CABEN["modelo"] and not _NO_HABLAN.search(n))[:300]
+
+
+def _falta_clave(voz: str, donde: str) -> Callable[[], str]:
+    return lambda: "" if llaves.valor(voz) else f"Falta tu clave. Se saca en {donde}: pégala en «Personalizar»."
 
 
 def _falta_compat() -> str:
-    if not _url_compat():
-        return "Define EYEOFGOD_IA_URL (por ejemplo http://127.0.0.1:1234/v1) y opcionalmente EYEOFGOD_IA_CLAVE y EYEOFGOD_IA_MODELO."
-    return ""
-
-
-def _compat(sistema: str, datos: str, charla: list[str], modelo: str, callar: threading.Event) -> Iterator[str]:
-    from urllib.parse import urlsplit
-    base = _url_compat()
-    if not base:
-        raise ErrorOraculo(_falta_compat())
-    partes = urlsplit(base)
-    if partes.scheme not in ("http", "https") or not partes.hostname:
-        raise ErrorOraculo("EYEOFGOD_IA_URL debe empezar por http:// o https://.")
-    elegido = modelo or os.environ.get("EYEOFGOD_IA_MODELO", "").strip()
-    if not elegido:
-        raise ErrorOraculo("Indica el modelo en Personalizar o en la variable EYEOFGOD_IA_MODELO.")
-    clave = os.environ.get("EYEOFGOD_IA_CLAVE", "").strip()
-    cabeceras = {"Content-Type": "application/json", **({"Authorization": f"Bearer {clave}"} if clave else {})}
-    mensajes = [{"role": "system", "content": sistema}, *_en_orden(datos, charla)]
-    cuerpo = json.dumps({"model": elegido, "messages": mensajes, "stream": True})
-    ruta = f"{partes.path.rstrip('/')}/chat/completions"
-    clase = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
-    puerto = partes.port or (443 if partes.scheme == "https" else 80)
-    try:
-        with closing(clase(partes.hostname, puerto, timeout=PLAZO)) as c:
-            c.request("POST", ruta, cuerpo, cabeceras)
-            respuesta = c.getresponse()
-            if respuesta.status >= 400:
-                detalle = respuesta.read(4096).decode(errors="replace")
-                raise ErrorOraculo(f"La IA compatible devolvió HTTP {respuesta.status}: {limpiar(detalle, 240) or respuesta.reason}")
-            while not callar.is_set() and (linea := respuesta.readline(1_000_000)):
-                texto = linea.decode(errors="replace").strip()
-                if not texto or texto.startswith(":"):
-                    continue
-                if texto.startswith("data:"):
-                    texto = texto[5:].strip()
-                if texto == "[DONE]":
-                    return
-                dato = json.loads(texto)
-                if dato.get("error"):
-                    raise ErrorOraculo(f"La IA compatible falló: {limpiar(str(dato['error']), 300)}")
-                opciones = dato.get("choices") or []
-                trozo = opciones[0].get("delta", {}).get("content", "") if opciones else ""
-                if trozo:
-                    yield str(trozo)
-    except ConnectionError:
-        raise ErrorOraculo("No se puede conectar con EYEOFGOD_IA_URL.") from None
-    except TimeoutError:
-        raise ErrorOraculo("La IA compatible tarda demasiado en contestar.") from None
-    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError):
-        raise ErrorOraculo("No se entiende la respuesta de EYEOFGOD_IA_URL.") from None
+    return "" if llaves.direccion() else "Falta la dirección de la API. Escríbela en «Personalizar», por ejemplo http://127.0.0.1:1234/v1."
 
 
 # ---- cuáles hay ---------------------------------------------------------------
@@ -230,7 +325,13 @@ MOTORES = {
     "claude": Motor("Claude de este equipo", f"Un resumen del escaneo va a Anthropic con tu cuenta de Claude y gasta de tu plan. {_TAPADO}", _claude,
                     lambda: "" if _donde_claude() else "Falta Claude Code en este equipo. Instálalo y entra con tu cuenta."),
     "api": Motor("Claude con tu clave", f"Un resumen del escaneo va a la API de Anthropic, que se paga aparte. {_TAPADO} Con {MODELO_API}, Anthropic lo guarda 30 días.", _api,
-                 lambda: "" if _hay_paquete() else "Falta el paquete de Python «anthropic». En Arch se llama python-anthropic."),
+                 lambda: "" if _hay_paquete() or llaves.valor("api") else "Falta tu clave. Se saca en platform.claude.com: pégala en «Personalizar». O entra con «ant auth login», si instalas python-anthropic.",
+                 modelo=MODELO_API, donde="platform.claude.com"),
+    "gemini": Motor("Gemini", f"Un resumen del escaneo va a Google. {_TAPADO} Con una clave gratis, Google puede leerlo y usarlo para mejorar sus productos; con una de pago, no.",
+                    _como_openai("gemini"), _falta_clave("gemini", "aistudio.google.com/apikey"), modelo="gemini-flash-latest", donde="aistudio.google.com/apikey"),
+    "grok": Motor("Grok", f"Un resumen del escaneo va a xAI, y se paga aparte. {_TAPADO}", _como_openai("grok"), _falta_clave("grok", "console.x.ai"), modelo="grok-4.7", donde="console.x.ai"),
+    "openai": Motor("OpenAI", f"Un resumen del escaneo va a OpenAI, y se paga aparte. {_TAPADO}", _como_openai("openai"), _falta_clave("openai", "platform.openai.com/api-keys"),
+                    modelo="gpt-6.3-astra", donde="platform.openai.com/api-keys"),
     "ollama": Motor("Ollama en este equipo", "Nada sale de este equipo: piensa un modelo que tengas en Ollama.", _ollama, tope=40_000),
-    "compat": Motor("API compatible con OpenAI", f"Un resumen del escaneo va al servidor indicado en EYEOFGOD_IA_URL (LM Studio, vLLM, Groq, etc.). {_TAPADO}", _compat, _falta_compat, tope=40_000),
+    "compat": Motor("Otra API", f"Un resumen del escaneo va a la dirección que escribas (Groq, OpenRouter, LM Studio, vLLM…). {_TAPADO}", _compat, _falta_compat, tope=40_000),
 }

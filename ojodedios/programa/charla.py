@@ -27,6 +27,7 @@ class Charla:
 
     def __init__(self):
         self._cerrojo = threading.Lock()
+        self._datos = threading.Lock()
         self._turnos: dict[Path, list[Turno]] = {}
         self._callar = threading.Event()
         self._hilo: threading.Thread | None = None
@@ -43,38 +44,49 @@ class Charla:
         oraculo = Oraculo(estado, carpeta, mios)
         with self._cerrojo:
             self._acabar()
-            turnos = self._turnos.setdefault(carpeta, [])
-            antes = [(t.pregunta or "Cuéntame qué has visto.", t.dicho) for t in turnos if t.dicho and not t.error]
-            turnos.append(turno := Turno(oraculo.dios.nombre, pregunta.strip()))
-            self._callar, self._piensa = threading.Event(), carpeta
-            self._hilo = threading.Thread(target=self._contestar, args=(oraculo, turno, antes, self._callar), name="dios", daemon=True)
+            with self._datos:
+                turnos = self._turnos.setdefault(carpeta, [])
+                antes = [(t.pregunta or "Cuéntame qué has visto.", t.dicho) for t in turnos if t.dicho and not t.error]
+                turnos.append(turno := Turno(oraculo.dios.nombre, pregunta.strip()))
+                self._callar, self._piensa = threading.Event(), carpeta
+                callar = self._callar
+            self._hilo = threading.Thread(target=self._contestar, args=(oraculo, turno, antes, callar), name="dios", daemon=True)
             self._hilo.start()
 
     def callar(self) -> None:
-        self._callar.set()
+        with self._datos:
+            self._callar.set()
 
     def cerrar(self) -> None:
         with self._cerrojo:
             self._acabar()
 
     def ver(self, carpeta: Path) -> dict:
-        return {"turnos": [asdict(t) for t in self._turnos.get(carpeta, [])], "piensa": self._piensa == carpeta}
+        with self._datos:
+            return {"turnos": [asdict(t) for t in self._turnos.get(carpeta, [])], "piensa": self._piensa == carpeta}
 
     def _acabar(self) -> None:
-        self._callar.set()
-        if self._hilo:
-            self._hilo.join(5)
+        with self._datos:
+            self._callar.set()
+            hilo = self._hilo
+        if hilo:
+            hilo.join(5)
 
     def _contestar(self, oraculo: Oraculo, turno: Turno, antes: list[tuple[str, str]], callar: threading.Event) -> None:
         try:
-            for turno.dicho in oraculo.responder(turno.pregunta, antes, callar):
-                if callar.is_set():
-                    break
+            for trozo in oraculo.responder(turno.pregunta, antes, callar):
+                with self._datos:
+                    if callar.is_set():
+                        break
+                    turno.dicho = trozo
         except ErrorOraculo as e:
-            turno.error = str(e)
+            with self._datos:
+                turno.error = str(e)
         except Exception:
             _registro.exception("el dios no ha podido contestar")
-            turno.error = "Algo falló por dentro. Pregúntalo otra vez."
+            with self._datos:
+                turno.error = "Algo falló por dentro. Pregúntalo otra vez."
         finally:
-            if self._callar is callar:
-                self._piensa = None
+            with self._datos:
+                if self._callar is callar:
+                    self._piensa = None

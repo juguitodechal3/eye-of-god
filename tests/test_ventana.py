@@ -251,6 +251,52 @@ cuando(abierta, lambda: pulsar("#ir-a-personalizar", lambda: cuando_js("document
         kratos = {"mira": "Kratos", "presenta": "Kratos", "oro": "#f0372b", "marcado": "kratos", "entrada": False}
         self.assertEqual(self.acabar(proceso), ([kratos | {"paso": "fuera", "vista": "inicio"}, {"dicho": True}, kratos | {"paso": "guardado", "vista": "personalizar"}, {"dios": "kratos"}], 0))
 
+    def test_la_clave_de_una_ia_se_pega_se_prueba_y_no_se_vuelve_a_ver(self):
+        """Pega una clave mala y luego una buena. Nada de lo que se escribe ahí va con los gustos ni se queda en la página."""
+        (self.casa / "gustos.json").write_text('{"intro": false}')
+        proceso = self.lanzar(self.GESTOS + """
+import http.server, threading
+from ojodedios.oraculo import llaves, motores
+class Google(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        vale = self.headers["Authorization"] == "Bearer buena-123"
+        self.send_response(200 if vale else 401)
+        self.end_headers()
+        self.wfile.write(b'{"data": [{"id": "models/gemini-9-flash"}, {"id": "models/gemini-9-pro"}]}' if vale else b'{"error": {"message": "API key not valid: mala-123"}}')
+    def log_message(self, *_): pass
+google = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Google)
+threading.Thread(target=google.serve_forever, daemon=True).start()
+motores.SITIOS["gemini"] = f"http://127.0.0.1:{google.server_address[1]}"
+llaves.FICHERO = Path(sys.argv[1]).with_name("claves") / "claves-ia.json"
+CAJA = "document.getElementById('llave')"
+DICE = CAJA + ".querySelector('[role=status]').textContent"
+def mirar(paso, seguir):
+    preguntar("(() => { const caja = " + CAJA + "; return { dice: caja.querySelector('[role=status]').textContent, clave: caja.querySelector('[type=password]').value, quitar: !caja.querySelectorAll('button')[1].hidden,"
+        "direccion: caja.querySelector('[type=text]').getClientRects().length > 0, modelos: caja.querySelector('select').getClientRects().length ? caja.querySelectorAll('option').length : 0, vista: document.body.dataset.vista }; })()",
+        lambda dicho: (decir(paso=paso, **dicho), seguir()))
+def pegar(clave, hasta, seguir):
+    preguntar(f"(() => {{ const c = {CAJA}.querySelector('[type=password]'); c.value = '{clave}'; c.dispatchEvent(new Event('input', {{ bubbles: true }})); c.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true, cancelable: true }})); return 1; }})()",
+        lambda _: cuando_js(f"{DICE}.includes('{hasta}')", seguir))
+def elegir():
+    preguntar(f"(() => {{ const s = {CAJA}.querySelector('select'); s.value = 'gemini-9-pro'; s.dispatchEvent(new Event('change')); return 1; }})()", lambda _: cuando(lambda: gustos.cargar().modelo == "gemini-9-pro", quitar))
+def quitar():
+    pulsar("#llave .acciones button:last-child", lambda: cuando_js(f"{DICE}.includes('Falta')", lambda: mirar("quitada", otra)))
+def otra():
+    pulsar("[name=voz][value=compat]", lambda: cuando_js(f"{DICE}.includes('solo hace falta')", lambda: mirar("otra", ollama)))
+def ollama():
+    pulsar("[name=voz][value=ollama]", lambda: cuando_js(f"{CAJA}.hidden", lambda: (decir(clave=llaves.valor("gemini"), gustos=gustos.FICHERO.read_text().count("123")), programa.ventana.close())))
+def gemini():
+    mirar("sin clave", lambda: pegar("mala-123", "no te deja entrar", lambda: mirar("mala", lambda: pegar("buena-123", "funciona", lambda: mirar("buena", elegir)))))
+cuando(abierta, lambda: pulsar("#ir-a-personalizar", lambda: cuando_js("document.querySelector('[name=dios]')", lambda: pulsar("[name=voz][value=gemini]", lambda: cuando_js(f"!{CAJA}.hidden", gemini)))))""")
+        dichos, codigo = self.acabar(proceso)
+        fin, vistos = dichos.pop(), {d.pop("paso"): d for d in dichos}
+        self.assertEqual((codigo, fin), (0, {"clave": "", "gustos": 0}))
+        self.assertEqual({paso: (d["quitar"], d["direccion"], d["modelos"], d["clave"], d["vista"]) for paso, d in vistos.items()},
+                         {"sin clave": (False, False, 0, "", "personalizar"), "mala": (True, False, 0, "", "personalizar"), "buena": (True, False, 3, "", "personalizar"),
+                          "quitada": (False, False, 0, "", "personalizar"), "otra": (False, True, 0, "", "personalizar")})
+        self.assertIn("aistudio.google.com/apikey", vistos["sin clave"]["dice"])
+        self.assertNotIn("123", json.dumps(vistos))
+
     def test_todo_cabe_en_su_sitio_tambien_con_zoom(self):
         (self.casa / "gustos.json").write_text('{"intro": false}')
         proceso = self.lanzar(self.GESTOS + """

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 
+from ..analisis import de_nuclei
 from ..analisis.cvss import nota
 from ..analisis.firmas import SIN_FIRMA
 from ..modelo import AQUI, TU_SERVIDOR, Estado, Hallazgo, en_cada_orden, enmascarar, limpiar, pasos
@@ -38,6 +39,9 @@ def reporte(h: Hallazgo, e: Estado, ingles: bool = False) -> str:
     t = _TEXTOS[ingles]
     _, cwe, vector, supone, remedio = INGLES.get(h.tipo, ("", "", "", "", ""))
     titulo, impacto, arreglo = (titulo_en_ingles(h), supone, remedio) if ingles else (h.titulo, h.descripcion, h.remedio)
+    suyo = h.origen == "nuclei" and h.tipo not in INGLES  # lo que decía la plantilla ya está en inglés
+    if ingles and suyo:
+        impacto, arreglo = de_nuclei.en_ingles(h.descripcion, h.remedio)
     donde, parametro = h.url or h.activo, h.parametro.replace(AQUI, "{here}") if ingles else h.parametro
     gravedad = _GRAVEDAD[h.severidad] if ingles else SEVERIDAD[h.severidad][0].capitalize()
     datos = [(t["gravedad"], gravedad + (f" (CVSS {nota(vector)}, {_codigo(vector)}, {t['orientativo']})" if vector else "")), (t["donde"], _codigo(donde)), (t["parametro"], _codigo(parametro) if es_de_parametro(h) or h.parametro in (h.reproducir or "") and h.parametro else ""),
@@ -51,7 +55,7 @@ def reporte(h: Hallazgo, e: Estado, ingles: bool = False) -> str:
     if h.evidencia:
         en_ingles = prueba_en_ingles(h.evidencia) if ingles else None
         partes += [f"## {t['prueba']}", *(["Tool output (Spanish):" if ESPANOL.search(h.evidencia) else "Tool output:"] if ingles and not en_ingles else []), _bloque(en_ingles or h.evidencia, "text")]
-    if impacto := impacto or h.descripcion:
+    if impacto := impacto or ("" if ingles and suyo else h.descripcion):
         partes += [f"## {t['impacto']}", _plano(impacto)]
     if arreglo:
         partes += [f"## {t['arreglo']}", _plano(arreglo)]

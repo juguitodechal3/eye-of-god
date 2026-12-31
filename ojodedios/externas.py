@@ -34,11 +34,13 @@ CATALOGO = [
     Externa("smbmap", "carpetas compartidas de Windows y qué se puede hacer en cada una", "de los Windows solo se sabe lo que dicen al saludar", "https://github.com/ShawnDEvans/smbmap"),
     Externa("smbclient", "los ficheros que hay dentro de esas carpetas", "se sabe qué carpetas hay, no lo que guardan", "https://www.samba.org"),
     Externa("enum4linux-ng", "usuarios, grupos y política de contraseñas de los Windows", "los usuarios salen solo de LDAP, Kerberos y SNMP", "https://github.com/cddmp/enum4linux-ng"),
+    Externa("netexec", "carpetas, usuarios, grupos y política de contraseñas de los Windows (es el CrackMapExec de ahora); aquí solo mira", "de los Windows se sabe lo que digan smbmap y enum4linux-ng", "https://github.com/Pennyw0rth/NetExec"),
     Externa("rsync", "los ficheros de las carpetas de rsync abiertas", "se sabe qué carpetas hay, no lo que guardan", "https://rsync.samba.org"),
-    Externa("ffuf", "diccionarios grandes de rutas en modo --profundo", "se prueban solo las rutas de interés incluidas", "https://github.com/ffuf/ffuf"),
+    Externa("ffuf", "diccionarios grandes de rutas, también dentro de cada carpeta que aparece: en laboratorios y con --profundo", "se prueban solo las rutas de interés incluidas", "https://github.com/ffuf/ffuf"),
     Externa("nuclei", "miles de comprobaciones de CVE y malas configuraciones", "se hacen solo las comprobaciones propias", "https://github.com/projectdiscovery/nuclei"),
 ]
 _vivos: set[subprocess.Popen] = set()
+_cerrojo = threading.Lock()
 
 
 @dataclass
@@ -83,22 +85,25 @@ class _Lector:
 
 
 def ejecutar(orden: list[str], tiempo: float, cancelado: threading.Event,
-             al_salir: Callable[[str], object] | None = None, al_avisar: Callable[[str], object] | None = None, corte: bytes = b"\n", cabe: int = CABE) -> Salida:
+             al_salir: Callable[[str], object] | None = None, al_avisar: Callable[[str], object] | None = None, corte: bytes = b"\n", cabe: int = CABE,
+             entorno: dict[str, str] | None = None) -> Salida:
     """Ejecuta un programa sin intérprete de órdenes. Si tarda de más, lo termina con todos sus hijos.
 
     `al_salir` y `al_avisar` reciben cada línea de su salida y de sus errores en cuanto las escribe. Los errores
     se parten por `corte`: hay quien los escribe seguidos, sin saltos de línea. Ningún fichero que escriba pasa de `cabe`.
+    `entorno` son las variables que se le cambian.
     """
     if cancelado.is_set():
         raise Cancelado
     with tempfile.TemporaryFile() as salida, tempfile.TemporaryFile() as error:
         try:
-            proceso = subprocess.Popen([*_atado(), *orden], stdin=subprocess.DEVNULL, stdout=salida, stderr=error, start_new_session=True)
+            proceso = subprocess.Popen([*_atado(), *orden], stdin=subprocess.DEVNULL, stdout=salida, stderr=error, start_new_session=True, env={**os.environ, **(entorno or {})})
         except OSError as e:
             return Salida(127, error=str(e))
         with suppress(OSError):  # ya ha terminado
             resource.prlimit(proceso.pid, resource.RLIMIT_FSIZE, (cabe, cabe))
-        _vivos.add(proceso)
+        with _cerrojo:
+            _vivos.add(proceso)
         limite, agotada = time.monotonic() + tiempo, False
         lectores = [_Lector(salida, al_salir), _Lector(error, al_avisar, corte)]
         try:
@@ -112,7 +117,8 @@ def ejecutar(orden: list[str], tiempo: float, cancelado: threading.Event,
                     break
         finally:
             _terminar(proceso)
-            _vivos.discard(proceso)
+            with _cerrojo:
+                _vivos.discard(proceso)
             for lector in lectores:
                 lector.mirar(final=True)
         salida.seek(0)
@@ -127,7 +133,8 @@ def lineas(orden: list[str], entrada: str, callar: threading.Event, tiempo: floa
         dentro.write(entrada.encode("utf-8", "replace"))
         dentro.seek(0)
         proceso = subprocess.Popen([*_atado(), *orden], stdin=dentro, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, **opciones)
-        _vivos.add(proceso)
+        with _cerrojo:
+            _vivos.add(proceso)
         try:
             while not callar.is_set():
                 if time.monotonic() > limite:
@@ -143,7 +150,8 @@ def lineas(orden: list[str], entrada: str, callar: threading.Event, tiempo: floa
         finally:
             _terminar(proceso)
             proceso.stdout.close()
-            _vivos.discard(proceso)
+            with _cerrojo:
+                _vivos.discard(proceso)
 
 
 def _terminar(proceso: subprocess.Popen) -> None:
@@ -161,7 +169,9 @@ def _terminar(proceso: subprocess.Popen) -> None:
 
 def parar_todo() -> None:
     """Mata sin esperar lo que siga en marcha, para que nada quede enviando tráfico al salir."""
-    for proceso in list(_vivos):
+    with _cerrojo:
+        procesos = list(_vivos)
+    for proceso in procesos:
         if proceso.poll() is None:
             with suppress(ProcessLookupError):
                 os.killpg(proceso.pid, signal.SIGKILL)

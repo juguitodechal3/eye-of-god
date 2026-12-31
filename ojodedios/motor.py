@@ -44,6 +44,7 @@ class Opciones:
     cuentas: int = 0  # cuántas se han dado para entrar; ellas no se guardan
     escucha: str = ""  # dirección de este equipo a la que puede llamar el objetivo, con puerto o sin él; en redes privadas se sabe sola
     puertos: str = ""  # «todos» son los 65 535; si no, los habituales, y en profundo si son pocos equipos
+    semillas: list[str] = field(default_factory=list)  # rutas o URLs importadas de un esquema OpenAPI/Postman
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,8 @@ class Contexto:
         self.registro.setLevel(logging.INFO)
         self._bitacora = self.carpeta / "peticiones.log"
         self._bitacora.touch()
+        self._bitacora_f = None
+        self._cerrado = False
 
         self.resolutor = Resolutor(opciones.resolvers or None, ritmo=max(200, opciones.ritmo * 20), cancelado=self.cancelado, situar=alcance.ip_de)
         self.cliente = Cliente(
@@ -119,6 +122,12 @@ class Contexto:
         for oyente in self.oyentes.values():
             oyente.cerrar()
         self.cliente.cerrar()
+        with self._cerrojo:
+            self._cerrado = True
+            if self._bitacora_f is not None:
+                self._bitacora_f.flush()
+                self._bitacora_f.close()
+                self._bitacora_f = None
         self._manejador.close()
 
     def acabar(self) -> None:
@@ -132,8 +141,15 @@ class Contexto:
     # ---- registro ----------------------------------------------------------
 
     def _anotar_peticion(self, metodo: str, url: str, resultado) -> None:
-        with self._cerrojo, self._bitacora.open("a", encoding="utf-8", errors="replace") as bitacora:
-            bitacora.write(f"{datetime.now().isoformat(timespec='milliseconds')}\t{metodo}\t{limpiar(url, 2000)}\t{resultado}\n")
+        linea = f"{datetime.now().isoformat(timespec='milliseconds')}\t{metodo}\t{limpiar(url, 2000)}\t{resultado}\n"
+        with self._cerrojo:
+            if self._cerrado:
+                with self._bitacora.open("a", encoding="utf-8", errors="replace") as bitacora:
+                    bitacora.write(linea)
+            else:
+                if self._bitacora_f is None:
+                    self._bitacora_f = self._bitacora.open("a", buffering=1, encoding="utf-8", errors="replace")
+                self._bitacora_f.write(linea)
         self.consola.peticion(metodo, url, resultado)
 
     def nota(self, texto: str) -> None:
@@ -168,12 +184,12 @@ class Contexto:
             self.fallos[urlsplit(url).hostname or ""][motivo] += 1
         return None
 
-    def externa(self, orden: list[str], tiempo: float, *oyentes, cabe: int = externas.CABE) -> externas.Salida:
+    def externa(self, orden: list[str], tiempo: float, *oyentes, cabe: int = externas.CABE, entorno: dict[str, str] | None = None) -> externas.Salida:
         """Lanza un programa que habla con el objetivo. Se anota porque sus peticiones no se pueden contar."""
         with self._cerrojo:
             if orden[0] not in self.estado.externas:
                 self.estado.externas.append(orden[0])
-        return externas.ejecutar(orden, tiempo, self.cancelado, *oyentes, cabe=cabe)
+        return externas.ejecutar(orden, tiempo, self.cancelado, *oyentes, cabe=cabe, entorno=entorno)
 
     def paralelo(self, funcion: Callable, elementos: Iterable, hilos: int | None = None, titulo: str = "", pasos: int = 0) -> Iterator[tuple]:
         """Va dando (elemento, resultado) según terminan. Los errores inesperados se registran.

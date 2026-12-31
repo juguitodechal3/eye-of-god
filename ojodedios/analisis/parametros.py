@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..modelo import AQUI
 
@@ -45,7 +45,10 @@ def es_estatica(url: str) -> bool:
 def es_peligrosa(url: str) -> bool:
     """¿Abrir este enlace podría cerrar una sesión, borrar algo o cambiar el estado?"""
     partes = urlsplit(url)
-    texto = f"{partes.path}?{partes.query}".lower()
+    texto = f"{partes.path}?{partes.query}"
+    for _ in range(3):  # «/%62orrar» también es /borrar
+        texto = unquote(texto)
+    texto = texto.lower()
     return bool(_FRASE_PELIGROSA.search(texto) or _PALABRAS_PELIGROSAS & set(re.split(r"[^a-z0-9]+", texto)))
 
 

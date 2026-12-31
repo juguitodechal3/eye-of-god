@@ -77,19 +77,25 @@ def smb(s: Servicio) -> None:
 
 
 def con_programas(ctx: Contexto, abiertos: list[Servicio], mirar: Callable) -> None:
-    """Carpetas y usuarios, con smbmap, smbclient y enum4linux-ng."""
+    """Carpetas y usuarios, con smbmap, smbclient, enum4linux-ng y netexec."""
     compartidos = {s.ip: s for s in sorted(abiertos, key=lambda s: s.puerto) if s.nombre.lower() in _SMB or s.puerto in (139, 445)}  # el 445 gana al 139
     if not compartidos:
         return
-    faltan = [p for p in ("smbmap", "smbclient", "enum4linux-ng") if not ctx.opciones.externas or not externas.instalada(p)]
-    if faltan:
-        ctx.nota(f"Sin {enumera(faltan)}: de los equipos con SMB no se han mirado {'las carpetas ni los usuarios' if len(faltan) == 3 else 'todas las carpetas o los usuarios'}.")
+    faltan = [p for p in ("smbmap", "smbclient", "enum4linux-ng", "netexec") if not ctx.opciones.externas or not externas.instalada(p)]
+    if sin := [p for p in faltan if p != "netexec" and (p == "smbclient" or "netexec" in faltan)]:  # netexec hace lo de los otros dos
+        ctx.nota(f"Sin {enumera(sin)}: de los equipos con SMB no se han mirado {'las carpetas ni los usuarios' if len(sin) == 3 else 'todas las carpetas o los usuarios'}.")
     tareas = [(Servicio(ctx, s.ip, s.host, s.puerto, "SMB", programa), como) for s in compartidos.values()
               for programa, como in (("smbmap", _carpetas), ("enum4linux-ng", _gente)) if programa not in faltan]
     for _ in ctx.paralelo(lambda t: mirar(*t), tareas, 6, "carpetas y usuarios de Windows"):
         pass
+    if "netexec" in faltan:
+        return
+    repaso = [Servicio(ctx, s.ip, s.host, s.puerto, "SMB", "netexec") for s in compartidos.values()]  # el último, para no repetir lo que ya se sabe
+    for _ in ctx.paralelo(lambda s: mirar(s, _netexec), repaso, 6, "repaso de los Windows con netexec"):
+        pass
 
 
+_DE_SERIE = ("IPC$", "PRINT$")  # están en todos: no cuentan como carpeta abierta
 _PERMISOS = {"NO ACCESS": "sin acceso", "READ ONLY": "lectura", "READ, WRITE": "lectura y escritura", "WRITE ONLY": "escritura"}
 
 
@@ -97,19 +103,15 @@ def _carpetas(s: Servicio) -> None:
     for usuario in ("", "guest"):  # sin decir quién se es, y como invitado
         orden = ["smbmap", "-H", s.ip, "-P", str(s.puerto), "-u", usuario, "-p", "", "--no-banner", "--no-color", "--no-update", *([] if s.ctx.se_toca(s.ip) else ["--no-write-check"])]
         vistas = re.findall(r"^\t([^\t\n]*[^\t\n ])[ ]*\t(NO ACCESS|READ ONLY|READ, WRITE|WRITE ONLY)[ ]*\t?(.*)$", s.ctx.externa(orden, 120).texto, re.M)
-        libres = [nombre for nombre, permiso, _ in vistas if permiso != "NO ACCESS" and nombre.upper() not in ("IPC$", "PRINT$")]
+        libres = [nombre for nombre, permiso, _ in vistas if permiso != "NO ACCESS" and nombre.upper() not in _DE_SERIE]
         if libres:
             break
-    for nombre, permiso, comentario in vistas:
-        s.carpeta(nombre, "SMB", _PERMISOS[permiso], comentario.strip())
+    vistas = [(nombre, _PERMISOS[permiso], comentario.strip()) for nombre, permiso, comentario in vistas]
+    for vista in vistas:
+        s.carpeta(vista[0], "SMB", *vista[1:])
     if not libres:
         return
-    se_escribe = [nombre for nombre, permiso, _ in vistas if "WRITE" in permiso and nombre in libres]
-    s.hallazgo("carpeta-compartida", f"SMB deja {'escribir' if se_escribe else 'ver'} {cuenta(len(libres), 'carpeta', 'carpetas')} a cualquiera: {limpiar(', '.join(libres), 80)}",
-               "alta" if se_escribe else "media",
-               descripcion=f"Se llega {'como invitado' if usuario else 'sin cuenta'}. Suelen guardar copias de seguridad, configuraciones y documentos de dentro.",
-               evidencia="\n".join(f"{nombre}: {_PERMISOS[permiso]}" + (f" ({limpiar(nota, 100)})" if nota.strip() else "") for nombre, permiso, nota in vistas),
-               reproducir=para_pegar(["smbclient", "-N", "-U", f"{usuario}%", f"//{s.host}/{libres[0]}"]), remedio="Comparte solo con quien haga falta y desactiva al invitado.")
+    _hay_carpetas(s, vistas, usuario)
     if not externas.instalada("smbclient"):
         return
     for carpeta in libres:
@@ -131,6 +133,19 @@ def _carpetas(s: Servicio) -> None:
     s.abrir_delicados(bajar)
 
 
+def _hay_carpetas(s: Servicio, vistas: list[tuple[str, str, str]], usuario: str) -> None:
+    """El fallo, si cualquiera llega a alguna: `vistas` es (nombre, permiso, comentario)."""
+    libres = [nombre for nombre, permiso, _ in vistas if permiso != "sin acceso" and nombre.upper() not in _DE_SERIE]
+    if not libres:
+        return
+    se_escribe = any("escritura" in permiso and nombre in libres for nombre, permiso, _ in vistas)
+    s.hallazgo("carpeta-compartida", f"SMB deja {'escribir' if se_escribe else 'ver'} {cuenta(len(libres), 'carpeta', 'carpetas')} a cualquiera: {limpiar(', '.join(libres), 80)}",
+               "alta" if se_escribe else "media",
+               descripcion=f"Se llega {'como invitado' if usuario else 'sin cuenta'}. Suelen guardar copias de seguridad, configuraciones y documentos de dentro.",
+               evidencia="\n".join(f"{nombre}: {permiso}" + (f" ({limpiar(nota, 100)})" if nota else "") for nombre, permiso, nota in vistas),
+               reproducir=para_pegar(["smbclient", "-N", "-U", f"{usuario}%", f"//{s.host}/{libres[0]}"]), remedio="Comparte solo con quien haga falta y desactiva al invitado.")
+
+
 def _gente(s: Servicio) -> None:
     with tempfile.TemporaryDirectory(prefix="ojo-") as carpeta:
         s.ctx.externa(["enum4linux-ng", "-A", "-R", "-oJ", f"{carpeta}/salida", s.ip], 420)
@@ -143,10 +158,96 @@ def _gente(s: Servicio) -> None:
     s.apuntar("Política de contraseñas", [f"{k}: {v}" for parte in (datos.get("policy") or {}).values() if isinstance(parte, dict) for k, v in parte.items() if not isinstance(v, (dict, list))])
     for nombre, c in (datos.get("shares") or {}).items():
         s.carpeta(nombre, "SMB", "lectura" if (c.get("access") or {}).get("listing") == "ok" else "sin acceso", c.get("comment") or "")
-    if (datos.get("sessions") or {}).get("null") and (usuarios or grupos):
+    if (datos.get("sessions") or {}).get("null"):
+        _hay_gente(s, [u["username"] for u in usuarios], grupos, f"enum4linux-ng -A -R {s.host}")
+
+
+def _hay_gente(s: Servicio, usuarios: list[str], grupos: list[str], reproducir: str) -> None:
+    if usuarios or grupos:
         s.hallazgo("smb-anonimo", f"Windows enseña {cuenta(len(usuarios), 'usuario', 'usuarios')} y {cuenta(len(grupos), 'grupo', 'grupos')} sin cuenta", "media",
                    descripcion="Con la lista de cuentas ya se sabe a quién probarle contraseñas, y cuántas veces antes de que se bloquee.",
-                   evidencia=limpiar("Usuarios: " + ", ".join(u["username"] for u in usuarios), 600), reproducir=f"enum4linux-ng -A -R {s.host}", remedio="Desactiva las sesiones anónimas (RestrictAnonymous).")
+                   evidencia=limpiar("Usuarios: " + ", ".join(usuarios), 600), reproducir=reproducir, remedio="Desactiva las sesiones anónimas (RestrictAnonymous).")
+
+
+def _netexec(s: Servicio) -> None:
+    """Lo mismo, preguntado de otra manera. Solo mira, sin cuenta y como invitado: ni prueba contraseñas, ni vuelca claves, ni ejecuta órdenes."""
+    carpetas, gente, grupos, politica, quien = {}, {}, set(), [], ""
+    with tempfile.TemporaryDirectory(prefix="ojo-") as casa:  # apunta lo que ve en una base de datos suya: que no se quede en la de quien lo usa
+        entorno = {"NXC_PATH": f"{casa}/nxc", "TMPDIR": casa}
+        Path(casa, "nxc").mkdir()
+        mirar = _que_mirar(s.ctx.externa(["netexec", "smb", "--help"], 60, entorno=entorno).texto)
+        if "--shares" not in mirar:
+            s.ctx.nota("Este netexec crea ficheros de prueba al mirar las carpetas, y no se le ha dejado: actualízalo para que las mire sin tocar nada.")
+        for usuario in ("", "guest"):
+            orden = ["netexec", "smb", s.ip, "--port", str(s.puerto), "-u", usuario, "-p", "", *mirar]
+            salida = s.ctx.externa(orden, 180, entorno=entorno)
+            if queja := _queja_netexec(salida):
+                s.ctx.nota(queja)
+            if not re.search(r"^SMB\s", salida.texto, re.M):
+                break
+            vistas, personas, suyos, reglas = _leer_netexec(salida.texto)
+            for nombre, permiso, comentario in vistas:
+                if nombre not in carpetas or carpetas[nombre][0] == "sin acceso":
+                    carpetas[nombre] = (permiso, comentario)
+            gente, grupos, politica = dict(personas) | gente, grupos | set(suyos), politica or reglas
+            quien = usuario
+            if personas or any(permiso != "sin acceso" and nombre.upper() not in _DE_SERIE for nombre, permiso, _ in vistas):
+                break
+    for nombre, (permiso, comentario) in carpetas.items():
+        s.carpeta(nombre, "SMB", permiso, comentario)
+    for nombre, nota in gente.items():
+        s.usuario(nombre, nota)
+    s.apuntar("Grupos", sorted(grupos))
+    s.apuntar("Política de contraseñas", politica)
+    dichos = {h.tipo for h in list(s.ctx.estado.hallazgos.values()) if h.activo == s.activo}
+    if "carpeta-compartida" not in dichos:
+        _hay_carpetas(s, [(nombre, *resto) for nombre, resto in carpetas.items()], quien)
+    if "smb-anonimo" not in dichos:
+        _hay_gente(s, list(gente), sorted(grupos), para_pegar(["netexec", "smb", s.host, "--port", str(s.puerto), "-u", quien, "-p", "", *mirar]))
+
+
+def _que_mirar(ayuda: str) -> list[str]:
+    """Cada versión tiene sus opciones. Hasta la 1.5, mirar las carpetas crea y borra un fichero en cada una si no se le dice que no."""
+    suyas = set(re.findall(r"--[a-z-]+", ayuda))
+    sin_tocar = [o for o in ("--no-write-check", "--no-admin-check", "--no-progress") if o in suyas]
+    return [*sin_tocar, *(["--shares"] if suyas & {"--no-write-check", "--file-write-check"} else []), "--users", "--local-groups", "--pass-pol"]
+
+
+def _queja_netexec(salida: externas.Salida) -> str:
+    if salida.agotada:
+        return "netexec ha tardado demasiado con algún equipo y se ha cortado: puede faltar algo de ese Windows."
+    if not salida.codigo or re.search(r"^SMB\s", salida.texto, re.M):
+        return ""
+    motivo = next((l for l in reversed(salida.error.splitlines()) if re.match(r"[\w.]*(?:Error|Exception)\b", l)), salida.error.strip()[-200:])
+    return f"netexec no funciona en este equipo y no se ha usado. Reinstálalo o actualízalo. Dice: {limpiar(motivo, 200)}"
+
+
+def _leer_netexec(texto: str) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]], list[str], list[str]]:
+    """Carpetas (nombre, permiso, comentario), gente (nombre, nota), grupos y política: cada parte lleva delante su título."""
+    carpetas, gente, grupos, politica, parte = [], [], [], [], ""
+    for linea in re.findall(r"^SMB\s+\S+\s+\d+\s+\S+[ ]+(\S.*)$", texto, re.M):
+        if titulo := re.match(r"\[.\] (Enumerated shares|Enumerated local groups|Dumping password info)?|(-Username-)", linea):
+            parte = titulo[1] or titulo[2] or ""
+        elif parte == "Enumerated shares":
+            if not re.match(r"(?:Share +Permissions|-----) ", linea):
+                carpetas.append(_carpeta_netexec(linea))
+        elif parte == "-Username-":
+            m = re.search(r"(?:<never>|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) +\d+", linea)  # cuándo cambió la contraseña y cuántas veces la ha fallado
+            if m and (nombre := linea[:m.start()].strip()) and not nombre.endswith("$"):
+                gente.append((nombre, linea[m.end():].strip()))
+        elif parte == "Enumerated local groups":
+            grupos += re.findall(r"^\d+ - (.+?)\s*$", linea)
+        elif parte and ": " in linea:
+            politica.append(linea.strip())
+    return carpetas, gente, sorted(set(grupos)), politica
+
+
+def _carpeta_netexec(linea: str) -> tuple[str, str, str]:
+    """Va en columnas de 15 letras, pero un nombre largo empuja a las demás. Los de antes de 2026 no dicen de qué clase es."""
+    clase = r"(?:DISKTREE|PRINTQ|DEVICE|IPC|CLUSTER_\w+|UNKNOWN)(?:,TEMPORARY)?"
+    m = re.match(rf"(.{{15,}}?) ((?:READ|WRITE|UNKNOWN).*?)? * {clase}(?: +(.*))?$", linea) or re.match(r"(.{15}\S*) ((?:READ|WRITE)\S*)? *(.*)$", linea) or re.match(r"(.+)()()$", linea)
+    permiso = {(True, False): "lectura", (True, True): "lectura y escritura", (False, True): "escritura"}.get(("READ" in (m[2] or ""), "WRITE" in (m[2] or "")), "sin acceso")
+    return m[1].strip(), permiso, (m[3] or "").strip()
 
 
 # ---- LDAP -------------------------------------------------------------------

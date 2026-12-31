@@ -7,7 +7,8 @@ import secrets
 import socket
 import struct
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -223,29 +224,49 @@ class Resolutor:
         self.hosts = hosts_del_sistema() if hosts is None else hosts
         self._situar = situar  # IP de los nombres que el DNS no conoce
         self._ritmo = Ritmo(ritmo, cancelado=cancelado)
-        self._cache: dict[tuple[str, str], RespuestaDNS] = {}
-        self._comodines: dict[str, set[str]] = {}
+        self._sabido: dict[Hashable, object] = {}
+        self._preguntando: dict[Hashable, Future] = {}
+        self._cerrojo = threading.Lock()
+
+    def _una_vez(self, clave: Hashable, averiguar: Callable[[], object]):
+        """Lo ya sabido no se repite. Y si varios hilos quieren lo mismo a la vez, pregunta uno y los demás esperan su respuesta, o su fallo."""
+        with self._cerrojo:
+            if clave in self._sabido:
+                return self._sabido[clave]
+            encargo = self._preguntando.get(clave)
+            if es_mio := encargo is None:
+                encargo = self._preguntando[clave] = Future()
+        if es_mio:
+            try:
+                valor = averiguar()
+                with self._cerrojo:
+                    self._sabido[clave] = valor
+                encargo.set_result(valor)
+            except BaseException as e:  # también si se cancela: nadie puede quedarse esperando
+                encargo.set_exception(e)
+            with self._cerrojo:
+                del self._preguntando[clave]
+        return encargo.result()
 
     def consultar(self, nombre: str, tipo: str = "A") -> RespuestaDNS:
         clave = (nombre.rstrip(".").lower(), tipo)
-        if clave in self._cache:
-            return self._cache[clave]
+        return self._una_vez(clave, lambda: self._insistir(*clave))
+
+    def _insistir(self, nombre: str, tipo: str) -> RespuestaDNS:
         fallo: Exception = ErrorDNS("sin servidores")
         ultima: RespuestaDNS | None = None
         for intento in range(self.intentos):
             servidor = self.servidores[intento % len(self.servidores)]
             self._ritmo.esperar()
             try:
-                respuesta = self._preguntar(servidor, *clave)
+                respuesta = self._preguntar(servidor, nombre, tipo)
             except (OSError, ErrorDNS) as e:
                 fallo = e
                 continue
             if respuesta.concluyente:
-                self._cache[clave] = respuesta
                 return respuesta
             ultima = respuesta  # SERVFAIL o REFUSED: quizá otro servidor sepa más
         if ultima is not None:
-            self._cache[clave] = ultima
             return ultima
         raise ErrorDNS(f"{nombre} ({tipo}): {fallo or 'sin respuesta'}")
 
@@ -283,13 +304,10 @@ class Resolutor:
 
     def comodin(self, zona: str) -> set[str]:
         """Valores que devuelve la zona para nombres inventados; vacío si no hay comodín."""
-        if zona not in self._comodines:
-            valores: set[str] = set()
-            for _ in range(3):
-                r = self.consultar(f"ojo-{secrets.token_hex(6)}.{zona}")
-                valores |= set(r.valores("A")) | set(r.valores("CNAME"))
-            self._comodines[zona] = valores
-        return self._comodines[zona]
+        def probar() -> set[str]:
+            respuestas = [self.consultar(f"ojo-{secrets.token_hex(6)}.{zona}") for _ in range(3)]
+            return {valor for r in respuestas for valor in (*r.valores("A"), *r.valores("CNAME"))}
+        return self._una_vez(zona, probar)
 
     def transferencia(self, zona: str, ip: str, puerto: int = 53) -> list[Registro]:
         """Intenta un AXFR. Devuelve [] si el servidor lo rechaza, que es lo correcto."""

@@ -158,7 +158,8 @@ def _analizador() -> argparse.ArgumentParser:
     e.add_argument("--formularios", action="store_true", help="rellena y envía los formularios para buscar fallos; puede dejar mensajes de prueba en el sitio")
     e.add_argument("--tocar", action="store_true", help="para laboratorios: prueba también a cambiar cosas (subir ficheros, escribir en carpetas compartidas y las plantillas de nuclei que dejan rastro). Solo toca equipos de redes privadas")
     e.add_argument("--cuenta", metavar="SITIO", action="append", default=[], help="entra con una cuenta tuya y mira lo que solo se ve dentro; te pide el usuario y la clave y no los guarda. Repítela con otra cuenta para ver si una llega a lo de la otra")
-    e.add_argument("--diccionario", metavar="FICHERO", type=_fichero, help="rutas que probar con ffuf en modo profundo")
+    e.add_argument("--diccionario", metavar="FICHERO", type=_fichero, help="rutas que probar con ffuf, también dentro de cada carpeta que aparezca; se usa en redes privadas y con --profundo")
+    e.add_argument("--semillas", metavar="FICHERO", type=_fichero, help="rutas iniciales desde un JSON OpenAPI/Postman o un fichero de URLs (una por línea)")
     e.add_argument("--proxy", metavar="URL", type=_proxy, help="pasa el tráfico web por aquí, por ejemplo http://127.0.0.1:8080 para Burp")
     e.add_argument("--resolvers", metavar="IPS", type=_resolvers, default=[], help="servidores DNS separados por comas, o un fichero con uno por línea")
     e.add_argument("--salida", metavar="CARPETA", type=Path, default=Path("resultados"), help="dónde guardar los resultados (resultados)")
@@ -195,7 +196,7 @@ def _analizador() -> argparse.ArgumentParser:
     p = orden("preguntar", _preguntar, "el dios te cuenta lo que ha visto en un escaneo, o contesta a tu pregunta")
     p.add_argument("carpeta", metavar="CARPETA", type=Path, help="la que creó el escaneo")
     p.add_argument("pregunta", metavar="PREGUNTA", nargs="*", help="lo que quieras saber; sin ella, un resumen")
-    p.add_argument("--con", choices=tuple(MOTORES), help="quién piensa esta vez: " + "; ".join(f"{clave}, {m.nombre[0].lower()}{m.nombre[1:]}" for clave, m in MOTORES.items()) + ". Si no, lo que tengas en Personalizar")
+    p.add_argument("--con", choices=tuple(MOTORES), help="quién piensa esta vez: " + "; ".join(f"{clave}, {m.nombre}" for clave, m in MOTORES.items()) + ". Si no, lo que tengas en Personalizar")
     v = orden("vigilar", _vigilar, "repite un escaneo solo, cada cierto tiempo, y avisa si aparece algo nuevo; a secas, enseña lo que se vigila")
     v.add_argument("alcance", metavar="ALCANCE", type=Path, nargs="?", help="fichero con lo que tu permiso cubre")
     v.add_argument("--cada", metavar="TIEMPO", choices=tuple(vigilar.CADA), default="1d", help=f"cada cuánto: {', '.join(vigilar.CADA)} (1d)")
@@ -342,8 +343,8 @@ def _escanear(pedido: argparse.Namespace, consola: Consola) -> int:
         estado, carpeta = escaneo.crear(alcance, opciones, programa, pedido.salida)
         if codigo := _recorrer(alcance, estado, carpeta, consola, cuentas):
             return codigo
-        if pedido.avisar:
-            vigilar.avisar(estado, carpeta)
+        if pedido.avisar and (mal := vigilar.avisar(estado, carpeta)):
+            consola.aviso(mal)
     return CORRECTO
 
 
@@ -405,7 +406,7 @@ def _vigilar(pedido: argparse.Namespace, consola: Consola) -> int:
     consola.linea(f"Vigilando {alcance.programa or pedido.alcance.stem} {vigilar.CADA[pedido.cada][3]}. Se ha escrito solo esto:")
     for fichero in escritos:
         consola.linea(f"  {fichero}")
-    consola.linea(f"Los resultados van a {RESULTADOS} y te avisa en el escritorio si hay algo nuevo.\nPara dejarlo:  {orden_ojo('vigilar', pedido.alcance, '--dejar')}")
+    consola.linea(f"Los resultados van a {RESULTADOS} y te avisa en el escritorio{' y donde dice ' + vigilar.WEBHOOK if len(escritos) > 2 else ''} si hay algo nuevo.\nPara dejarlo:  {orden_ojo('vigilar', pedido.alcance, '--dejar')}")
     return CORRECTO
 
 
@@ -463,11 +464,11 @@ def _marcar(pedido: argparse.Namespace, consola: Consola) -> int:
 
 def _comparar(pedido: argparse.Namespace, consola: Consola) -> int:
     carpeta, despues = cargar(pedido.carpeta)
-    antes = cargar(pedido.otra)[1] if pedido.otra else escaneo.anterior(despues, carpeta)
+    otra, antes = cargar(pedido.otra) if pedido.otra else (None, escaneo.anterior(despues, carpeta))
     if antes is None:
         raise ErrorUso("no hay ningún escaneo anterior de ese programa que mirara lo mismo: di con cuál compararlo")
     if antes.inicio > despues.inicio:
-        antes, despues = despues, antes
+        antes, despues, otra, carpeta = despues, antes, carpeta, otra
     if antes.programa != despues.programa:
         consola.aviso(f"Son de programas distintos: {limpiar(antes.programa)} y {limpiar(despues.programa)}")
     c = cambios.comparar(antes, despues)
@@ -480,16 +481,13 @@ def _comparar(pedido: argparse.Namespace, consola: Consola) -> int:
     if c.siguen:
         consola.linea(f"\n{'Sigue' if len(c.siguen) == 1 else 'Siguen'} {cuenta(len(c.siguen), 'fallo', 'fallos')} de antes.")
     listas = [(titulo, getattr(c, campo)) for titulo, campo in cambios.COSAS]
+    if pedido.otra:
+        listas += zip(("Capturas nuevas", "Capturas quitadas", "Capturas cambiadas"), cambios.comparar_fotos(otra, carpeta))
     for titulo, cosas in listas:
         if cosas:
             consola.linea(f"{titulo}: {', '.join(limpiar(x, 120) for x in cosas[:20])}" + (f" y {len(cosas) - 20} más" if len(cosas) > 20 else ""))
     if not (c.nuevos or c.idos or c.sin_mirar or any(cosas for _, cosas in listas)):
         consola.linea("Todo sigue igual.")
-    if pedido.otra:
-        fn, fi, fc = cambios.comparar_fotos(pedido.otra, carpeta)
-        for et, lst in (("Capturas nuevas", fn), ("Capturas quitadas", fi), ("Capturas cambiadas", fc)):
-            if lst:
-                consola.linea(f"{et}: {', '.join(limpiar(x, 80) for x in lst[:15])}")
     return CORRECTO
 
 
@@ -681,8 +679,18 @@ def _preparar(ruta: Path, pedido: argparse.Namespace, consola: Consola) -> tuple
     if alcance.ritmo and ritmo > alcance.ritmo:
         consola.aviso(f"{ruta} fija un máximo de {alcance.ritmo:g} peticiones por segundo; se respeta.")
         ritmo = alcance.ritmo
+    semillas: list[str] = []
+    if pedido.semillas:
+        try:
+            cargadas = importar.cargar_semillas(pedido.semillas)
+        except (ValueError, OSError) as e:
+            raise ErrorUso(f"{pedido.semillas}: {e}") from None
+        if (pedido.modo or "normal") == "pasivo":
+            consola.aviso("--semillas se ignora en --pasivo para no enviar peticiones al objetivo.")
+        else:
+            semillas = cargadas
     opciones = Opciones(modo=pedido.modo or "normal", ritmo=ritmo, hilos=pedido.hilos, proxy=pedido.proxy or "", resolvers=pedido.resolvers, solo=pedido.solo, sin=pedido.sin,
-                        externas=pedido.externas, diccionario=pedido.diccionario or "", oast=pedido.oast, escucha=pedido.escucha or "", puertos=pedido.puertos, formularios=pedido.formularios, tocar=pedido.tocar, cuentas=len(pedido.cuenta))
+                        externas=pedido.externas, diccionario=pedido.diccionario or "", oast=pedido.oast, escucha=pedido.escucha or "", puertos=pedido.puertos, formularios=pedido.formularios, tocar=pedido.tocar, cuentas=len(pedido.cuenta), semillas=semillas)
     try:
         escaneo.comprobar(alcance, opciones)
     except SinPermiso:

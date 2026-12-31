@@ -1,13 +1,17 @@
 """Repetir un escaneo cada cierto tiempo con un temporizador del usuario, y avisar solo de lo nuevo."""
 
+import json
 import os
 import shutil
+import socket
 import subprocess
+import threading
 import unittest
 from unittest import mock
 
-from ojodedios import vigilar
+from ojodedios import escaneo, vigilar
 from ojodedios.modelo import Estado
+from ojodedios.motor import Fase
 from tests.laboratorio import carpeta_temporal
 from tests.test_cli import ojo
 from tests.test_despues import fallo, hecho
@@ -94,6 +98,96 @@ class Vigilar(Base):
         self.assertRegex(errores, r"0 \*/12 \* \* \* .*escanear")
         self.assertIn(r"100\%", errores)
         self.assertFalse(self.unidades.exists() and list(self.unidades.iterdir()))
+
+
+class AvisoFuera(Base):
+    """El de Discord, Slack o Telegram. El temporizador no hereda nada de la terminal desde la que se enciende: hay que dejárselo escrito."""
+    WEBHOOK = "https://discord.com/api/webhooks/1/s3creto%20#x"
+
+    def con(self, **entorno):
+        self.enterContext(mock.patch.dict(os.environ, entorno))
+
+    @property
+    def guardado(self):
+        return self.unidades / "eyeofgod-acme-s-a.env"
+
+    def test_el_temporizador_tambien_sabe_adonde_avisar(self):
+        self.con(EYEOFGOD_WEBHOOK=self.WEBHOOK, EYEOFGOD_TELEGRAM_CHAT="-100123")
+        codigo, salida, errores = ojo("vigilar", self.alcance)
+        self.assertEqual(codigo, 0, errores)
+        self.assertEqual(self.guardado.read_text(), f"EYEOFGOD_WEBHOOK={self.WEBHOOK}\nEYEOFGOD_TELEGRAM_CHAT=-100123\n")
+        self.assertEqual(self.guardado.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"\nEnvironmentFile=-{self.guardado}\n", (self.unidades / "eyeofgod-acme-s-a.service").read_text())
+        self.assertIn(str(self.guardado), salida)
+        for fichero in ("service", "timer"):  # esos los puede leer cualquiera del equipo
+            self.assertNotIn("s3creto", (self.unidades / f"eyeofgod-acme-s-a.{fichero}").read_text())
+        self.assertNotIn("s3creto", salida + errores)
+        self.assertIn(str(self.guardado), ojo("vigilar", self.alcance, "--dejar")[1])
+        self.assertEqual(list(self.unidades.iterdir()), [])
+
+    def test_cambiar_cada_cuanto_no_lo_pierde(self):
+        with mock.patch.dict(os.environ, EYEOFGOD_WEBHOOK=self.WEBHOOK):
+            ojo("vigilar", self.alcance)
+        self.assertEqual(ojo("vigilar", self.alcance, "--cada", "6h")[0], 0)
+        self.assertIn(self.WEBHOOK, self.guardado.read_text())
+
+    def test_mal_escrito_se_dice_al_encender(self):
+        for malo in ("discord.com/api/webhooks/1/s3creto", "https://", "https://[1/s3creto", "https://a.test/s3creto\nPATH=/tmp", "ftp://a.test/s3creto"):
+            with self.subTest(malo):
+                self.con(EYEOFGOD_WEBHOOK=malo)
+                codigo, _, errores = ojo("vigilar", self.alcance)
+                self.assertEqual(codigo, 2)
+                self.assertIn("EYEOFGOD_WEBHOOK", errores)
+                self.assertNotIn("s3creto", errores)
+                self.assertFalse(self.unidades.exists() and list(self.unidades.iterdir()))
+
+    def contesta(self, respuesta: bytes) -> str:
+        """La dirección de uno que contesta eso a todo."""
+        puerta = socket.create_server(("127.0.0.1", 0))
+        def atender():
+            while True:
+                try:
+                    c, _ = puerta.accept()
+                except OSError:
+                    return
+                with c:
+                    c.recv(65_536)
+                    c.sendall(respuesta)
+        hilo = threading.Thread(target=atender)
+        hilo.start()
+        self.addCleanup(hilo.join)
+        self.addCleanup(puerta.close)
+        self.addCleanup(lambda: puerta.shutdown(socket.SHUT_RDWR))
+        return f"http://127.0.0.1:{puerta.getsockname()[1]}/s3creto"
+
+    def test_lo_que_conteste_no_para_nada_y_si_no_llega_se_dice(self):
+        bien = b"HTTP/1.1 204 No Content\r\n\r\n"
+        for contesta, llega in ((bien, True), (b"", False), (b"hola\r\n\r\n", False), (b"HTTP/1.1 500 No\r\n\r\n", False), (b"HTTP/1.1 nada\r\n\r\n", False)):
+            with self.subTest(contesta):
+                self.con(EYEOFGOD_WEBHOOK=self.contesta(contesta))
+                dicho = vigilar.avisar(hecho(fallo()), self.casa / "x")
+                self.assertEqual(dicho == "", llega, dicho)
+                self.assertNotIn("s3creto", dicho)
+        for mala in ("https://[1/x", "http://a b/", "http://ñ\u3002.test:x/", "nada", "http://127.0.0.1:1/"):
+            with self.subTest(mala):
+                self.con(EYEOFGOD_WEBHOOK=mala)
+                self.assertIn("EYEOFGOD_WEBHOOK", vigilar.avisar(hecho(fallo()), self.casa / "x"))
+
+    def test_con_varios_alcances_se_escanean_todos_aunque_el_aviso_falle(self):
+        self.con(EYEOFGOD_WEBHOOK=self.contesta(b"hola\r\n\r\n"))
+        otro = self.alcance.with_name("otro.txt")
+        otro.write_text("@programa: Otro\n@autorizacion: es mío\notro.test\n")
+        with mock.patch.object(escaneo, "FASES", [Fase("a", "Corta", lambda ctx: "listo")]):
+            codigo, salida, errores = ojo("escanear", self.alcance, otro, "--avisar", "--salida", self.casa / "resultados")
+        self.assertEqual(codigo, 0, errores)
+        self.assertEqual(len(list((self.casa / "resultados").glob("*/*/informe.html"))), 2)
+        self.assertEqual(salida.count("EYEOFGOD_WEBHOOK"), 2)
+
+    def test_a_cada_uno_en_su_formato(self):
+        self.con(EYEOFGOD_TELEGRAM_CHAT="-100123")
+        for sitio, espera in (("discord.com", {"content": "T\nx"}), ("hooks.slack.com", {"text": "T\nx"}), ("api.telegram.org", {"chat_id": "-100123", "text": "T\nx"}),
+                              ("discord.com.malo.test", {"text": "T\nx", "title": "T", "body": "x"}), ("avisos.acme.test", {"text": "T\nx", "title": "T", "body": "x"})):
+            self.assertEqual(json.loads(json.dumps(vigilar.para_webhook(sitio, "T", "x"))), espera)
 
 
 class Avisar(Base):

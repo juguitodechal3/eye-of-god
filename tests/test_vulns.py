@@ -1,3 +1,5 @@
+import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -11,6 +13,7 @@ from unittest import mock
 from urllib.parse import unquote, urlsplit
 
 from ojodedios import externas
+from ojodedios.consola import Consola
 from ojodedios.fases import contenido, cves, dns, nuclei, pasivo, puertos, rastreo, vulns, web
 from ojodedios.fuentes import ErrorFuente
 from ojodedios.modelo import Hallazgo
@@ -276,6 +279,230 @@ class ConFfuf(unittest.TestCase):
         self.assertEqual(ctx.estado.externas, ["ffuf"])
 
 
+@unittest.skipUnless(shutil.which("ffuf"), "ffuf no está instalado")
+class CarpetasPorDentro(unittest.TestCase):
+    """Cada carpeta que aparece se mira por dentro, y las que salgan dentro también."""
+    PALABRAS = ["admin", "backup", "notas.txt", "privado", "clave.txt", "logout", "api", "v1", "usuarios", "login"]
+
+    def recorrer(self, responder, alcance="", palabras=None, urls=(), **opciones):
+        o, s = Objetivo(), ServidorHTTP(responder)
+        self.addCleanup(o.cerrar)
+        self.addCleanup(s.cerrar)
+        self.base = f"http://127.0.0.1:{s.puerto}"
+        ctx = contexto(self, o, (alcance or "{}").format(self.base), **{"ritmo": 900, "externas": True, **opciones})
+        lista = ctx.carpeta / "lista.txt"
+        lista.write_text("\n".join([*(palabras or self.PALABRAS), *(f"relleno{i}" for i in range(12))]))
+        ctx.opciones.diccionario = str(lista)
+        ctx.estado.urls.update({self.base + u: ["enlace"] for u in urls})
+        contenido._diccionario_grande(ctx, [self.base])
+        self.ctx, self.pedidas = ctx, [p.ruta for p in s.peticiones]
+        return [urlsplit(r["url"]).path for r in ctx.estado.rutas]
+
+    @staticmethod
+    def sitio(*ficheros, extra=()):
+        """Como Apache: una carpeta sin la barra final redirige a la misma con barra."""
+        carpetas = {f[:i + 1] for f in ficheros for i, letra in enumerate(f) if letra == "/" and i}
+
+        def responder(p):
+            if p.ruta in ficheros:
+                return 200, [TEXTO], pagina(p.ruta)
+            if p.ruta in carpetas:
+                return 403, [TEXTO], pagina("Prohibido")
+            if p.ruta + "/" in carpetas:
+                return 301, [TEXTO, ("Location", p.ruta + "/")], pagina("Va a otro sitio")
+            return dict(extra).get(p.ruta, (404, [TEXTO], b"nada"))
+        return responder
+
+    def test_entra_en_cada_carpeta_y_en_las_de_dentro(self):
+        vistas = self.recorrer(self.sitio("/admin/privado/clave.txt", "/notas.txt", "/backup/notas.txt"))
+        self.assertEqual(set(vistas), {"/admin", "/notas.txt", "/backup", "/admin/privado", "/admin/privado/clave.txt", "/backup/notas.txt"})
+        self.assertFalse([r for r in self.pedidas if r.startswith("/notas.txt/")])  # un fichero no se abre como carpeta
+
+    def test_no_pide_dentro_nada_peligroso_ni_vetado(self):
+        self.recorrer(self.sitio("/admin/privado/clave.txt", "/backup/notas.txt"), alcance="{0}\n!{0}/admin/privado*")
+        self.assertIn("/admin/backup", self.pedidas)
+        self.assertEqual([r for r in self.pedidas if r.endswith("logout") or r.startswith("/admin/privado")], [])
+        self.recorrer(self.sitio("/backup/notas.txt"), palabras=["%64elete", "admin"], urls=["/cuenta/%62orrar/ver"])
+        self.assertEqual([r for r in self.pedidas if "%64" in r or "%62" in r or "borrar" in r or "delete" in r], [])
+
+    def test_una_carpeta_que_repite_a_la_de_arriba_no_se_persigue(self):
+        """Hay sitios que contestan lo mismo en /admin/admin/admin/…"""
+        def responder(p):
+            ultimo = p.ruta.rstrip("/").rsplit("/", 1)[-1]
+            if ultimo == "admin" and not p.ruta.endswith("/"):
+                return 301, [("Location", p.ruta + "/")], b""
+            return (200, [TEXTO], pagina(ultimo)) if ultimo in ("notas.txt", "api") else (404, [], b"")
+        self.assertEqual(set(self.recorrer(responder)), {"/admin", "/notas.txt", "/api"})
+        self.assertFalse([r for r in self.pedidas if r.startswith("/admin/admin/")])
+
+    def test_no_baja_sin_fin(self):
+        def responder(p):  # cada nivel tiene algo distinto, así que no parece una copia del de arriba
+            hondo = p.ruta.count("/")
+            if p.ruta.endswith("/admin"):
+                return 301, [("Location", p.ruta + "/")], b""
+            return (200, [TEXTO], pagina("x" * hondo)) if p.ruta.endswith(f"/{self.PALABRAS[hondo]}") else (404, [], b"")
+        self.recorrer(responder)
+        self.assertEqual(max(r.count("/") for r in self.pedidas), contenido.HONDO + 1)
+
+    def test_encuentra_carpetas_que_no_redirigen_y_las_que_salen_en_los_enlaces(self):
+        extra = {"/api": (200, [TEXTO], pagina("API")), "/api/": (200, [TEXTO], pagina("API")), "/api/usuarios": (200, [TEXTO], pagina("gente")), "/login": (200, [TEXTO], pagina("Entra")),
+                 "/oculta/v1/usuarios": (200, [TEXTO], pagina("más gente"))}
+        vistas = self.recorrer(self.sitio(extra=extra.items()), urls=["/oculta/v1/otra?id=1", "/pedidos/12345/ver", "/zona/"])
+        self.assertIn("/zona/admin", self.pedidas)
+        self.assertFalse([r for r in self.pedidas if r.startswith("/pedidos/12345/")])  # el número de un pedido no es una carpeta
+        self.assertLessEqual({"/api/usuarios", "/oculta/v1/usuarios"}, set(vistas))
+        self.assertFalse([r for r in self.pedidas if r.startswith("/login/") and len(r) > 7])
+
+    def notas(self, trozo):
+        return [n for n in self.ctx.estado.notas if trozo in n]
+
+    def dentro(self, carpeta):
+        """Lo que se pidió ahí, quitando el tanteo de la propia carpeta."""
+        return [r for r in self.pedidas if r.startswith(carpeta) and r != carpeta]
+
+    def test_una_carpeta_con_los_mismos_nombres_y_otro_contenido_no_es_una_copia(self):
+        def responder(p):
+            nombre = p.ruta.rsplit("/", 1)[-1]
+            if p.ruta == "/cliente":
+                return 301, [("Location", "/cliente/")], b""
+            if nombre in ("login", "clave.txt", "notas.txt") and p.ruta in (f"/{nombre}", f"/cliente/{nombre}"):
+                return 200, [TEXTO], pagina(p.ruta * 3 + nombre)
+            return 404, [], b""
+        self.assertLessEqual({"/cliente/login", "/cliente/clave.txt"}, set(self.recorrer(responder, palabras=["cliente", "login", "clave.txt", "notas.txt"])))
+
+    def test_entra_aunque_el_sitio_quite_la_barra_o_mande_a_algo_de_dentro(self):
+        hay = {"/api", "/api/usuarios", "/admin/login", "/admin/backup"}
+
+        def responder(p):
+            if p.ruta == "/admin":
+                return 302, [("Location", "/admin/login")], b""
+            if len(p.ruta) > 1 and p.ruta.endswith("/"):
+                return 301, [("Location", p.ruta.rstrip("/"))], b""  # como Laravel
+            return (200, [TEXTO], pagina(p.ruta)) if p.ruta in hay else (404, [], b"")
+        self.assertLessEqual({"/api/usuarios", "/admin/backup"}, set(self.recorrer(responder)))
+
+    def test_si_el_sitio_pone_la_barra_a_todo_prueba_ya_con_ella(self):
+        def responder(p):
+            if not p.ruta.endswith("/") and "." not in p.ruta:
+                return 308, [("Location", p.ruta + "/")], b""
+            return (200, [TEXTO], pagina(p.ruta)) if p.ruta in ("/admin/", "/admin/usuarios/") else (404, [], b"")
+        self.assertEqual(set(self.recorrer(responder)), {"/admin/", "/admin/usuarios/"})
+
+    def test_si_contesta_a_todo_y_cada_vez_distinto_no_inventa_rutas(self):
+        cuantas = itertools.count(1)
+
+        def responder(p):
+            n = next(cuantas)
+            return 200, [TEXTO], pagina("producto \n" * n + "x" * n)
+        self.assertEqual((self.recorrer(responder), self.dentro("/admin/")), ([], []))
+        self.assertTrue(self.notas("no se sabe qué existe"))
+
+    def test_en_windows_no_repite_la_carpeta_por_cada_forma_de_escribirla(self):
+        def responder(p):
+            ruta = p.ruta.lower()
+            if ruta == "/admin":
+                return 301, [("Location", p.ruta + "/")], b""
+            return (200, [TEXTO], pagina("x")) if ruta == "/admin/clave.txt" else (404, [], b"")
+        vistas = self.recorrer(responder, palabras=["ADMIN", "Admin", "admin", "clave.txt"])
+        self.assertEqual(vistas, ["/admin", "/admin/clave.txt"])
+        self.assertFalse(self.dentro("/Admin/") + self.dentro("/ADMIN/"))
+
+    def test_en_linux_dos_carpetas_que_solo_cambian_en_mayusculas_son_dos(self):
+        vistas = self.recorrer(self.sitio("/admin/clave.txt", "/Admin/notas.txt"), palabras=["Admin", *self.PALABRAS])
+        self.assertLessEqual({"/admin/clave.txt", "/Admin/notas.txt"}, set(vistas))
+
+    def test_las_de_adorno_van_despues(self):
+        with mock.patch.dict(contenido.POR_DENTRO, normal=1):
+            vistas = self.recorrer(self.sitio("/assets/clave.txt", "/css/clave.txt", "/subidas/clave.txt"), palabras=["assets", "css", "subidas", "clave.txt"])
+        self.assertIn("/subidas/clave.txt", vistas)
+
+    def test_las_enlazadas_que_ya_no_existen_no_quitan_el_sitio_a_las_que_si(self):
+        with mock.patch.dict(contenido.POR_DENTRO, normal=1):
+            vistas = self.recorrer(self.sitio("/vivo/clave.txt"), urls=["/antiguo/a.html", "/caido/b.html", "/vivo/c.html"])
+        self.assertIn("/vivo/clave.txt", vistas)
+
+    def test_si_piden_calma_para_y_lo_dice(self):
+        sitio, llegan = self.sitio("/admin/clave.txt", "/backup/notas.txt"), []
+
+        def responder(p):
+            if p.ruta.startswith(("/admin/", "/backup/")) and len(p.ruta) > 8:
+                llegan.append(p.ruta)
+                return 429, [("Retry-After", "1")], b""
+            return sitio(p)
+        self.recorrer(responder, palabras=[*self.PALABRAS, *(f"mas{i}" for i in range(400))], ritmo=200)
+        self.assertLess(len(llegan), 300)
+        self.assertEqual(len({r.split("/")[1] for r in llegan}), 1)  # y ya no entra en la otra
+        self.assertTrue(self.notas("429") and self.notas("sin mirar por dentro"))
+
+    def test_si_una_carpeta_corta_sigue_con_las_demas_y_lo_dice(self):
+        sitio = self.sitio("/admin/clave.txt", "/backup/notas.txt")
+
+        def responder(p):
+            if p.ruta.startswith("/admin/") and len(p.ruta) > 7:
+                raise ConnectionError
+            return sitio(p)
+        self.assertIn("/backup/notas.txt", self.recorrer(responder))
+        self.assertTrue(self.notas("sin respuesta") and self.notas("sin mirar por dentro"))
+
+    def test_si_ffuf_falla_lo_dice(self):
+        real = externas.ejecutar
+        with mock.patch.object(externas, "ejecutar", lambda orden, *a, **k: real(["false"], *a, **k)):
+            self.recorrer(self.sitio("/admin/clave.txt"))
+        self.assertTrue(self.notas("ffuf falló"))
+
+    def test_lo_mas_hondo_que_no_se_mira_se_dice(self):
+        self.recorrer(self.sitio("/admin/backup/api/v1/clave.txt"))
+        self.assertFalse(self.dentro("/admin/backup/api/v1/"))
+        self.assertTrue(self.notas("1 carpeta sin mirar por dentro"), self.ctx.estado.notas)
+
+    def test_los_tanteos_tambien_se_acaban(self):
+        hay = {f"/{p}": (200, [TEXTO], pagina(p * 9)) for p in ("admin", "backup", "api", "v1", "usuarios")}
+        with mock.patch.object(contenido, "TANTEOS", 2):
+            self.recorrer(self.sitio(extra=hay.items()))
+        self.assertEqual(len([r for r in self.pedidas if len(r) > 1 and r.endswith("/")]), 2)
+        self.assertTrue(self.notas("3 carpetas sin mirar por dentro"), self.ctx.estado.notas)
+
+    def test_al_interrumpir_se_queda_lo_encontrado(self):
+        sitio, corta = self.sitio("/admin/clave.txt"), threading.Event()
+
+        def responder(p):
+            if p.ruta.startswith("/mas"):
+                corta.set()
+            return sitio(p)
+        o, s = Objetivo(), ServidorHTTP(responder)
+        self.addCleanup(o.cerrar)
+        self.addCleanup(s.cerrar)
+        base = f"http://127.0.0.1:{s.puerto}"
+        ctx = contexto(self, o, base, ritmo=40, externas=True)
+        ctx.opciones.diccionario = str(ctx.carpeta / "lista.txt")
+        (ctx.carpeta / "lista.txt").write_text("\n".join(["admin", *(f"p{i}" for i in range(60)), *(f"mas{i}" for i in range(400))]))
+        threading.Thread(target=lambda: (corta.wait(20), ctx.cancelado.set()), daemon=True).start()
+        with contextlib.suppress(Cancelado):
+            contenido._diccionario_grande(ctx, [base])
+        self.assertEqual([r["url"] for r in ctx.estado.rutas], [f"{base}/admin"])
+
+    def test_el_avance_no_dice_que_ha_acabado_antes_de_tiempo(self):
+        with mock.patch.object(Consola, "avance") as avance:
+            self.recorrer(self.sitio("/admin/privado/clave.txt", "/backup/notas.txt"))
+        cuentas = [c.args[1:] for c in avance.call_args_list]
+        self.assertEqual([i for i, (van, de) in enumerate(cuentas) if van >= de], [len(cuentas) - 1])
+
+    def test_si_se_queda_sin_sitio_lo_dice(self):
+        with mock.patch.dict(contenido.POR_DENTRO, normal=1):
+            self.recorrer(self.sitio("/admin/privado/clave.txt", "/backup/notas.txt"))
+        self.assertTrue(any("sin mirar por dentro" in n for n in self.ctx.estado.notas), self.ctx.estado.notas)
+
+
+class CuandoSeUsaElDiccionario(unittest.TestCase):
+    def test_en_un_laboratorio_siempre_y_en_internet_solo_a_fondo(self):
+        o = Objetivo()
+        self.addCleanup(o.cerrar)
+        for modo, van in (("normal", ["http://127.0.0.1:81"]), ("profundo", ["http://127.0.0.1:81", "https://acme.com"])):
+            ctx = contexto(self, o, "127.0.0.1\nacme.com", modo=modo, externas=True)
+            with mock.patch.object(ctx.cliente, "direcciones", lambda host, _: ["127.0.0.1" if host == "127.0.0.1" else "93.184.216.34"]):
+                self.assertEqual(contenido._con_diccionario(ctx, ["http://127.0.0.1:81", "https://acme.com"]), van)
+
+
 class RutasPorSitio(unittest.TestCase):
     def test_las_que_se_anuncian_son_las_que_se_prueban(self):
         """De ahí sale la barra de avance: si se queda corta o larga, miente."""
@@ -323,7 +550,8 @@ class RitmoDeFfuf(unittest.TestCase):
                 en_curso[servidor] -= 1
             return [{"url": f"{base}/x", "estado": 200}], False
         sitios = ["https://a.prueba", "https://b.prueba", "https://c.prueba", "https://a.acme.com", "https://a.acme.com:8443", "https://b.acme.com"]
-        with mock.patch.object(contenido, "ffuf", falso), mock.patch.object(externas, "instalada", lambda _: "ffuf"):
+        sin_red = mock.patch.object(ctx, "pedir", lambda *_, **__: None)  # las direcciones son de verdad: nada sale de aquí
+        with sin_red, mock.patch.object(contenido, "ffuf", falso), mock.patch.object(externas, "instalada", lambda _: "ffuf"):
             contenido._diccionario_grande(ctx, sitios)
         self.assertEqual(sorted(b for b, *_ in vistos), sorted(sitios))
         self.assertEqual(max(iguales for _, iguales, _ in vistos), 1)

@@ -22,7 +22,7 @@ jobs:
 
       - name: Sintaxis JavaScript
         run: |
-          for f in ojodedios/programa/web/*.js; do
+          for f in ojodedios/programa/web/*.js ojodedios/informe/grafo.js; do
             node --check "$f"
           done
 
@@ -31,7 +31,10 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -B -W error::ResourceWarning -m unittest \
             tests.test_alcance tests.test_pasarela tests.test_red tests.test_oraculo \
             tests.test_gustos tests.test_servidor tests.test_panteon tests.test_cli \
-            tests.test_mejoras
+            tests.test_mejoras tests.test_privado tests.test_llaves tests.test_de_nuclei \
+            tests.test_exportar tests.test_grafo tests.test_importar tests.test_patrones \
+            tests.test_tls tests.test_dns tests.test_despues tests.test_escaneo.Entrada \
+            tests.test_novedades
 
       - name: Examen de detección (sin navegador)
         run: |

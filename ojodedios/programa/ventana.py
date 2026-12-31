@@ -127,7 +127,7 @@ class Programa(Gtk.Application):
         sesion = WebKit.NetworkSession.new_ephemeral()  # aquí se ven fallos sin parchear: nada queda en el disco
         sesion.set_proxy_settings(WebKit.NetworkProxyMode.NO_PROXY, None)
         ajustes = WebKit.Settings(enable_fullscreen=False, enable_html5_database=False, enable_media=False, enable_media_stream=False,
-                                  enable_page_cache=False, enable_webaudio=True, enable_webgl=False, enable_webrtc=False)
+                                  enable_page_cache=False, enable_webaudio=True, enable_webgl=True, enable_webrtc=False)  # con WebGL se dibujan los dioses renderizados
         suena = WebKit.WebsitePolicies(autoplay=WebKit.AutoplayPolicy.ALLOW)  # la entrada, sin tener que pulsar nada antes
         vista = WebKit.WebView(network_session=sesion, settings=ajustes, website_policies=suena)
         vista.set_background_color(Gdk.RGBA(0, 0, 0, 1))

@@ -52,16 +52,21 @@ def pagina(e: Estado, carpeta: Path | str, las_marcas: Mapping[str, Marca] = Map
     anclas = {a.host: filas[a.sitios[0]] for a in activos if a.sitios and a.sitios[0] in filas} | {a.host: f"empezar-{n}" for n, a in enumerate(primeros, 1)}
     secciones = [s for s in (_empezar(primeros), _hallazgos(e, falsos, las_marcas), _sitios(e, filas, Path(carpeta)), _nombres(e), _puertos(e), _dentro(e), _pistas(e), _cobertura(e)) if s]
 
-    estilo, programa = Seguro(_letra() + _recurso("tema.css") + _recurso("pagina.css") + _colores(elegido.paleta)), _recurso("pagina.js")
-    politica = f"default-src 'none'; style-src {_huella(estilo)}; script-src {_huella(programa)}; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
-    cabeza = h("head", h("meta", charset="utf-8"), h("meta", http_equiv="Content-Security-Policy", content=politica),
-               h("meta", name="viewport", content="width=device-width, initial-scale=1"), h("meta", name="referrer", content="no-referrer"),
-               h("title", f"{e.programa}: informe de Eye of God"), h("link", rel="icon", href=f"data:image/svg+xml,{quote(_recurso('icono.svg'))}"), h("style", estilo))
     menu = h("nav", h("a", h("pre", "\n".join(arte.NOMBRE), aria_hidden="true"), href="#inicio", class_="marca", aria_label="Eye of God"),
              h("ul", (h("li", h("a", s.titulo, h("span", numero(s.total)) if s.total else None, href=f"#{s.clave}")) for s in secciones)), aria_label="Secciones")
     cuerpo = h("main", _cabecera(e, activos, anclas, carpeta, elegido),
                (h("section", h("h2", s.titulo), s.cuerpo, id=s.clave) for s in secciones))
-    return "<!doctype html>\n" + h("html", cabeza, h("body", menu, cuerpo, h("script", programa)), lang="es")
+    return documento(f"{e.programa}: informe de Eye of God", "pagina", elegido.paleta, menu, cuerpo)
+
+
+def documento(titulo: str, propio: str, paleta: Dios, *cuerpo: Seguro) -> str:
+    """Una página en un solo fichero: el tema común y, encima, el estilo y el programa que se llaman `propio`. No pide nada a la red ni deja que se ejecute otra cosa."""
+    estilo, programa = Seguro(_letra() + _recurso("tema.css") + _recurso(f"{propio}.css") + _colores(paleta)), _recurso(f"{propio}.js")
+    politica = f"default-src 'none'; style-src {_huella(estilo)}; script-src {_huella(programa)}; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+    cabeza = h("head", h("meta", charset="utf-8"), h("meta", http_equiv="Content-Security-Policy", content=politica),
+               h("meta", name="viewport", content="width=device-width, initial-scale=1"), h("meta", name="referrer", content="no-referrer"),
+               h("title", titulo), h("link", rel="icon", href=f"data:image/svg+xml,{quote(_recurso('icono.svg'))}"), h("style", estilo))
+    return "<!doctype html>\n" + h("html", cabeza, h("body", cuerpo, h("script", programa)), lang="es")
 
 
 def _recurso(nombre: str) -> Seguro:

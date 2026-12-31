@@ -22,10 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, urlsplit
 
-from .. import arte, externas, gustos, informe
-from ..escaneo import RITMO, ErrorUso, cargar
+from .. import arte, externas, gustos, importar, informe
+from ..escaneo import RITMO, ErrorUso, apodo, cargar
+from ..informe import exportar as exp, grafo
 from ..informe.texto import SEVERIDAD
-from ..oraculo.motores import MOTORES
+from ..oraculo import ErrorOraculo, llaves
+from ..oraculo.motores import MOTORES, modelos
 from ..panteon import DIOSES
 from . import panel, pedido
 from .charla import Charla
@@ -41,6 +43,7 @@ ESTATICOS = {
     "/icono.svg": ("informe/icono.svg", "image/svg+xml"),
     "/lapidaria.woff": ("informe/lapidaria.woff", "font/woff"),
 }
+_CACHE_ESTATICOS: dict[str, bytes] = {}
 # Los colores de cada dios, para quien los lleve puestos. En papel no: ahí mandan los de imprimir.
 PALETAS = "@media screen {{\n{}\n}}\n".format("\n".join(f'  [data-colores="{clave}"] {{ {dios.estilo} }}' for clave, dios in DIOSES.items())).encode()
 POLITICA = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self'; "
@@ -92,14 +95,24 @@ class Servidor(ThreadingHTTPServer):
         """Un marco no puede mandar la clave en una cabecera: cada informe lleva una firma que solo sirve para él."""
         return f"/informe/{id_}/{self._firma(id_)}"
 
-    def _firma(self, id_: str) -> str:
-        return base64.urlsafe_b64encode(hmac.digest(self.clave.encode(), f"informe:{id_}".encode(), hashlib.sha256)).decode().rstrip("=")
+    def direccion_grafo(self, id_: str) -> str:
+        return f"/grafo/{id_}/{self._firma(id_, 'grafo')}"
+
+    def _firma(self, id_: str, tipo: str = "informe") -> str:
+        return base64.urlsafe_b64encode(hmac.digest(self.clave.encode(), f"{tipo}:{id_}".encode(), hashlib.sha256)).decode().rstrip("=")
 
     def informe_de(self, ruta: str) -> str:
         id_, _, firma = ruta.removeprefix("/informe/").rpartition("/")
         if not hmac.compare_digest(firma.encode(), self._firma(id_).encode()):
             raise _Rechazo(404, "Aquí no hay nada.")
         return self.trabajo.informe(id_)
+
+    def grafo_de(self, ruta: str) -> str:
+        id_, _, firma = ruta.removeprefix("/grafo/").rpartition("/")
+        if not hmac.compare_digest(firma.encode(), self._firma(id_, "grafo").encode()):
+            raise _Rechazo(404, "Aquí no hay nada.")
+        carpeta, estado = cargar(self.trabajo.carpeta(id_))
+        return grafo.renderizar_html(estado, carpeta)
 
     def handle_error(self, request, client_address) -> None:
         if not isinstance(sys.exception(), OSError):  # que la ventana corte a medias es normal
@@ -119,7 +132,7 @@ class Servidor(ThreadingHTTPServer):
         return self._con_informe(ahora) | {"acabados": [self._con_informe(e) for e in ahora["acabados"]]} if ahora else {"animo": "calma"}
 
     def _con_informe(self, escaneo: dict) -> dict:
-        return escaneo | {"informe": self.direccion_informe(escaneo["id"])}
+        return escaneo | {"informe": self.direccion_informe(escaneo["id"]), "grafo": self.direccion_grafo(escaneo["id"])}
 
     def alcance(self, datos: dict) -> dict:
         return pedido.explicar(datos)
@@ -181,6 +194,14 @@ class Servidor(ThreadingHTTPServer):
     def vigilado(self, datos: dict) -> dict:
         return panel.vigilado(self._de(datos))
 
+    def exportar(self, datos: dict) -> dict:
+        formato = datos.get("formato", [""])[0]
+        if formato not in exp.FORMATOS:
+            raise ErrorUso(f"Formato desconocido: elige {', '.join(exp.FORMATOS)}.")
+        carpeta, estado = cargar(self._de(datos))
+        tipos = {"sarif": "application/sarif+json; charset=utf-8", "json": "application/json; charset=utf-8", "csv": "text/csv; charset=utf-8"}
+        return {"contenido": exp.exportar(estado, formato, carpeta), "nombre": f"{apodo(estado.programa) or 'escaneo'}.{formato}", "tipo": tipos[formato]}
+
     def _de(self, datos: dict):
         return self.trabajo.carpeta(datos.get("id", [""])[0])
 
@@ -212,7 +233,34 @@ class Servidor(ThreadingHTTPServer):
 
     def voces(self, _: dict) -> dict:
         """Quién puede pensar por el dios, adónde va lo que se le cuenta y qué le falta para poder."""
-        return {"voces": {clave: {"llega": m.llega, "falta": m.falta()} for clave, m in MOTORES.items()}}
+        return {"voces": {clave: {"llega": m.llega, "falta": m.falta()} | ({"llave": self._llave(clave)} if clave in llaves.ENTORNO else {}) for clave, m in MOTORES.items()}}
+
+    @staticmethod
+    def _llave(voz: str) -> dict:
+        """Si hay clave y dónde se saca. La clave no: de aquí no sale."""
+        try:
+            direccion = llaves.comprobar_direccion(llaves.direccion(), False) if voz == "compat" else ""
+        except ValueError:  # no hay, o la del entorno está mal escrita: podría llevar dentro una contraseña
+            direccion = ""
+        return {"puesta": llaves.puesta(voz), "guardado": llaves.algo_guardado(voz), "donde": MOTORES[voz].donde, "modelo": MOTORES[voz].modelo, "direccion": direccion}
+
+    def llave(self, datos: dict) -> dict:
+        try:
+            if datos.get("quitar") is True:
+                llaves.quitar(datos.get("voz"))
+            else:
+                llaves.guardar(datos.get("voz"), datos.get("clave"), datos.get("direccion", ""))
+        except ValueError as e:
+            raise ErrorUso(str(e)) from None
+        except OSError as e:
+            raise ErrorUso(f"No se ha podido guardar en {llaves.FICHERO}: {e.strerror}") from None
+        return {}
+
+    def ver_modelos(self, datos: dict) -> dict:
+        try:
+            return {"modelos": modelos(datos.get("voz"))}
+        except ErrorOraculo as e:
+            raise ErrorUso(str(e)) from None
 
     def preguntar(self, datos: dict) -> dict:
         self.charla.preguntar(self.trabajo.carpeta(datos.get("id")), datos.get("pregunta", ""))
@@ -225,9 +273,22 @@ class Servidor(ThreadingHTTPServer):
     def dicho(self, datos: dict) -> dict:
         return self.charla.ver(self._de(datos).resolve())
 
-    LEER = {"inicio": inicio, "avance": avance, "gustos": ver_gustos, "voces": voces, "dicho": dicho, "fallos": fallos, "reporte": reporte, "comparar": comparar, "nombres": nombres, "vigilado": vigilado}
+    def importar_esquema(self, datos: dict) -> dict:
+        contenido = datos.get("contenido")
+        if not isinstance(contenido, str) or not contenido.strip():
+            raise ErrorUso("Falta el contenido del esquema JSON.")
+        if len(contenido.encode("utf-8", "replace")) > 950 * 1024:
+            raise ErrorUso("El esquema es demasiado grande.")
+        try:
+            esquema = importar.importar_texto(contenido)
+        except ValueError as e:
+            raise ErrorUso(f"No se ha podido leer el esquema: {e}.") from None
+        return {"tipo": esquema.tipo, "total": len(esquema.rutas), "hosts": list(esquema.hosts), "semillas": importar.semillas_de(esquema)}
+
+    LEER = {"inicio": inicio, "avance": avance, "gustos": ver_gustos, "voces": voces, "dicho": dicho, "fallos": fallos, "reporte": reporte, "comparar": comparar, "nombres": nombres, "vigilado": vigilado, "exportar": exportar}
     MANDAR = {"preguntar": preguntar, "callar": callar, "alcance": alcance, "traer": traer, "escanear": escanear, "quitar": quitar, "seguir-cola": seguir_cola, "repetir": repetir, "seguir": seguir,
-              "parar": parar, "abrir": abrir, "marcar": marcar, "apuntar": apuntar, "borrar-nombres": borrar_nombres, "vigilar": vigilar, "gustos": cambiar_gustos}
+              "parar": parar, "abrir": abrir, "marcar": marcar, "apuntar": apuntar, "borrar-nombres": borrar_nombres, "vigilar": vigilar, "gustos": cambiar_gustos, "llave": llave, "modelos": ver_modelos,
+              "importar": importar_esquema}
 
 
 class _Peticion(BaseHTTPRequestHandler):
@@ -271,9 +332,15 @@ class _Peticion(BaseHTTPRequestHandler):
         ruta = urlsplit(self.path)
         if ruta.path in ESTATICOS:
             fichero, tipo = ESTATICOS[ruta.path]
-            return tipo, _PAQUETE.joinpath(fichero).read_bytes() + (PALETAS if ruta.path == "/tema.css" else b""), POLITICA
+            cuerpo = _CACHE_ESTATICOS.get(ruta.path)
+            if cuerpo is None:
+                cuerpo = _PAQUETE.joinpath(fichero).read_bytes() + (PALETAS if ruta.path == "/tema.css" else b"")
+                _CACHE_ESTATICOS[ruta.path] = cuerpo
+            return tipo, cuerpo, POLITICA
         if ruta.path.startswith("/informe/"):
             return _HTML, self.server.informe_de(ruta.path).encode("utf-8", "replace"), POLITICA_INFORME
+        if ruta.path.startswith("/grafo/"):
+            return _HTML, self.server.grafo_de(ruta.path).encode("utf-8", "replace"), POLITICA_INFORME
         return *_json(self._orden(self.server.LEER, ruta.path)(self.server, parse_qs(ruta.query))), POLITICA
 
     def _mandar(self) -> tuple[str, bytes, str]:
@@ -283,7 +350,8 @@ class _Peticion(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             raise _Rechazo(415, "Las órdenes van en JSON.")
         largo = self.headers.get("Content-Length", "")
-        if not largo.isdecimal() or int(largo) > MAXIMO_CUERPO:
+        limite = 1024 * 1024 if self.path == "/api/importar" else MAXIMO_CUERPO
+        if not largo.isdecimal() or int(largo) > limite:
             raise _Rechazo(413, "Es demasiado largo.")
         try:
             datos = json.loads(self.rfile.read(int(largo)))

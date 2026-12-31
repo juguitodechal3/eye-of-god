@@ -166,6 +166,18 @@ class Comparar(ConCarpeta):
         codigo, _, errores = ojo("comparar", una)
         self.assertEqual((codigo, "anterior" in errores), (2, True))
 
+    def test_las_capturas_tambien_mandan_por_la_fecha(self):
+        una = self.guardar(hecho())
+        otra = self.guardar(hecho(inicio="2026-12-05T10:00:00+01:00"), "2026-12-05_100000")
+        for carpeta, foto in ((una, "vieja.png"), (otra, "nueva.png")):
+            (carpeta / "fotos").mkdir()
+            (carpeta / "fotos" / foto).write_bytes(b"x")
+        for pedido in ((una, otra), (otra, una)):
+            with self.subTest(pedido):
+                salida = ojo("comparar", *pedido)[1]
+                self.assertRegex(salida, r"Capturas nuevas: nueva\.png\nCapturas quitadas: vieja\.png")
+                self.assertNotIn("Todo sigue igual", salida)
+
 
 class Reporte(ConCarpeta):
     def test_en_los_dos_idiomas_con_lo_necesario(self):

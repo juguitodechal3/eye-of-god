@@ -49,6 +49,40 @@ class EnVentana(test_ventana.EnPantallaAparte):
         return vistas
 
 
+class EnTresDimensiones(EnVentana):
+    """Los dioses renderizados son una malla que gira y habla. Si se cae quien la dibuja, queda su retrato: nunca un hueco."""
+    ESTUDIO = """
+ESTUDIO = '''(() => {
+  if (window.estudio) return;
+  const abrir = HTMLCanvasElement.prototype.getContext, lienzo = document.createElement("canvas"), motores = [];
+  HTMLCanvasElement.prototype.getContext = function (...que) { const c = abrir.apply(this, que); if (que[0] === "webgl" && c) motores.push(c); return c; };
+  lienzo.width = lienzo.height = 400;
+  const x = lienzo.getContext("2d", { willReadFrequently: true }), render = Render.crear();
+  const tinte = Object.fromEntries(["brasa", "fantasma", "iris", "oro", "relampago", "sombra", "tinta", "tormenta"].map((c) => [c, [120, 160, 220]]));
+  const foto = (escena) => {
+    render.pintar(lienzo, x, { lugar: { c: 200, f: 200, radio: 150 }, escultura: "zeus", tiempo: 0, ...escena }, tinte, 1, 1, true, 0);
+    return x.getImageData(0, 0, 400, 400).data;
+  };
+  const cambian = (una, otra) => { const a = foto(una), b = foto(otra); let n = 0; for (let i = 0; i < a.length; i += 4) n += Math.abs(a[i] - b[i]) > 12; return n; };
+  window.estudio = { motores, cambian, se_ve: () => cambian({ giro: -0.4 }, { giro: 0.4 }) > 4000 }; // lo de detrás no gira con él
+})()'''
+"""
+
+    def test_el_dios_abre_la_boca_al_hablar(self):
+        v = self.ver(self.ESTUDIO + """
+pasos(ESTUDIO, "?estudio.se_ve()", ("motores", "estudio.motores.length"), ("boca", "estudio.cambian({ habla: 0 }, { habla: 1 })"), AVERIA)""")
+        self.assertEqual(v["motores"], 1)
+        self.assertGreater(v["boca"], 100)
+
+    def test_si_se_cae_quien_lo_dibuja_el_dios_no_desaparece(self):
+        v = self.ver(self.ESTUDIO + """
+pasos(ESTUDIO, "?estudio.se_ve()", "estudio.motores[0].getExtension('WEBGL_lose_context').loseContext()", "?estudio.motores[0].isContextLost()",
+      ("sigue", "estudio.se_ve()"), ("boca", "estudio.cambian({ habla: 0 }, { habla: 1 })"), ("motores", "estudio.motores.length"), AVERIA)""")
+        self.assertTrue(v["sigue"])
+        self.assertGreater(v["boca"], 100)
+        self.assertEqual(v["motores"], 2)
+
+
 class Pedir(EnVentana):
     CASILLAS = """(() => { %s return Object.fromEntries(["puertos", "formularios", "tocar", "entrar"].map((n) => [n, (nombre(n).checked ? "x" : "") + (nombre(n).disabled ? "no" : "")])); })()"""
 
@@ -63,6 +97,16 @@ pasos(("al empezar", CASILLAS), elige("permiso", "mio"), "document.querySelector
             "al empezar": {"puertos": "", "formularios": "", "tocar": "no", "entrar": ""}, "mio": {"puertos": "", "formularios": "x", "tocar": "x", "entrar": ""},
             "recompensas": {"puertos": "", "formularios": "x", "tocar": "no", "entrar": ""}, "laboratorio": {"puertos": "xno", "formularios": "x", "tocar": "x", "entrar": ""},
             "pasivo": {"puertos": "no", "formularios": "no", "tocar": "no", "entrar": "no"}, "mio otra vez": {"puertos": "", "formularios": "x", "tocar": "x", "entrar": ""}})
+
+    def test_un_perfil_rellena_lo_suyo_pero_no_dice_por_ti_que_puedes_mirarlo(self):
+        v = self.ver("""
+QUEDA = "[document.querySelector('[name=permiso]:checked')?.value ?? '', document.querySelector('[name=modo]:checked').value, ritmo.value || 'de serie, ' + ritmo.placeholder]"
+def perfil(cual): return f"document.querySelector('[data-perfil={cual}]').click()"
+pasos(perfil("rapido"), ("rapido", QUEDA), perfil("laboratorio"), ("laboratorio", QUEDA), perfil("rapido"), ("rapido en un laboratorio", QUEDA),
+      perfil("recompensas"), ("recompensas", QUEDA), perfil("auditoria"), ("auditoria", QUEDA), perfil("laboratorio"), ("y vuelta", QUEDA), AVERIA)""")
+        self.assertEqual(v, {
+            "rapido": ["", "normal", "de serie, 10"], "laboratorio": ["laboratorio", "normal", "de serie, 150"], "rapido en un laboratorio": ["laboratorio", "normal", "de serie, 150"],
+            "recompensas": ["recompensas", "normal", "5"], "auditoria": ["encargo", "profundo", "8"], "y vuelta": ["laboratorio", "normal", "de serie, 150"]})
 
     def test_lo_marcado_y_la_cuenta_llegan_al_escaneo_y_la_clave_no_se_queda(self):
         v = self.ver("""

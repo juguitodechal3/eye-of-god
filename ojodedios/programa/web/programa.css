@@ -185,6 +185,11 @@ select { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--suave); b
 .muestra { display: block; height: 0.5rem; margin-top: 0.25rem; background: linear-gradient(90deg, var(--oro) 25%, var(--iris) 0 50%, var(--tormenta) 0 75%, var(--fantasma) 0); }
 .opciones > :is(p, .campo) { grid-column: 1 / -1; display: block; margin: 0; }
 .opciones .campo span { font-weight: 400; }
+#llave { grid-column: 1 / -1; display: grid; gap: 0.75rem; }
+#llave .campo { display: block; margin: 0; }
+#llave .acciones { margin: 0; }
+#llave p { margin: 0; overflow-wrap: anywhere; }
+#llave p:not(.destacado) { color: var(--suave); }
 #llega { color: var(--suave); }
 input[type="range"] { appearance: none; width: 100%; height: 1.5rem; margin: 0; background: linear-gradient(var(--oro) 0 0) 0 50% / var(--lleno, 0%) 0.375rem no-repeat, linear-gradient(var(--linea) 0 0) 0 50% / 100% 0.375rem no-repeat; cursor: pointer; }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 0.75rem; height: 1.5rem; background: var(--tinta); }
@@ -201,7 +206,7 @@ input[type="range"]::-moz-range-thumb { width: 0.75rem; height: 1.5rem; border: 
 .retrato-render { display: none; width: 100%; aspect-ratio: 1; background: #05070c; }
 [data-aspecto="render"] #panteon label:not([data-colores="azar"]) .retrato { display: none; }
 [data-aspecto="render"] #panteon .retrato-render { display: block; }
-#perfiles { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 1rem; }
+#perfiles { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 1rem 0; }
 #perfiles span { color: var(--suave); font-size: var(--chico); }
 #perfiles button { padding: 0.25rem 0.65rem; font-size: var(--chico); background: var(--papel); border: 1px solid var(--linea); color: var(--tinta); cursor: pointer; }
 #perfiles button:hover { border-color: var(--oro); color: var(--oro); }
@@ -224,6 +229,8 @@ input[type="range"]::-moz-range-thumb { width: 0.75rem; height: 1.5rem; border: 
 #pregunta { flex: 1; min-width: 0; background: var(--fondo); }
 #adonde { margin: 0; color: var(--suave); font-size: var(--chico); }
 
+#voz-leer { align-self: flex-start; font-size: var(--chico); }
+
 /* Informe */
 [data-vista="informe"] { display: block; }
 [data-vista="informe"] :is(#escena, #cabecera) { display: none; }
@@ -233,8 +240,8 @@ input[type="range"]::-moz-range-thumb { width: 0.75rem; height: 1.5rem; border: 
 [data-vista="informe"] #charla[data-dice] { height: 60vh; }
 [data-vista="informe"] main { height: 100vh; padding: 0; }
 #informe { display: flex; flex-direction: column; height: 100vh; }
-.barra { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 1.5rem; border-bottom: 1px solid var(--linea); }
-.barra h1 { flex: 1; min-width: 0; overflow: hidden; font-size: var(--grande-1); white-space: nowrap; text-overflow: ellipsis; }
+.barra { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.5rem 1.5rem; border-bottom: 1px solid var(--linea); }
+.barra h1 { flex: 1 1 10rem; min-width: 0; overflow: hidden; font-size: var(--grande-1); white-space: nowrap; text-overflow: ellipsis; }
 #hoja { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 #hoja:has(> #panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(24rem, 34vw, 34rem); }
 #pagina { width: 100%; height: 100%; border: 0; background: var(--fondo); }
@@ -252,6 +259,9 @@ input[type="range"]::-moz-range-thumb { width: 0.75rem; height: 1.5rem; border: 
 #apartado ul { padding: 0; list-style: none; }
 #apartado pre { padding: 0.5rem 0.75rem; overflow-x: auto; background: var(--papel); white-space: pre-wrap; }
 #apartado li code { color: var(--suave); }
+.filtros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+.filtros input[type="search"] { grid-column: 1 / -1; }
+.filtro-check { display: flex; align-items: center; gap: 0.5rem; grid-column: 1 / -1; font-size: var(--chico); color: var(--suave); cursor: pointer; }
 .fallos summary { list-style: none; cursor: pointer; }
 .fallos summary::-webkit-details-marker { display: none; }
 .fallos summary:hover b { color: var(--iris); }

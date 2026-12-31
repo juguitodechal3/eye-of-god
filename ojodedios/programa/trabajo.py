@@ -143,7 +143,14 @@ class Trabajo:
     def anteriores(self, maximo: int = ANTERIORES) -> list[dict]:
         lista: list[dict] = []
         carpetas = [c for c in self.raiz.glob("*/*") if _ID.fullmatch(_id(c)) and not (self.en_marcha and _id(c) == self._que["id"])]
-        for carpeta in sorted(carpetas, key=lambda c: c.name, reverse=True):
+
+        def orden(c: Path) -> tuple[str, int]:
+            try:
+                return c.name, (c / "estado.json").stat().st_mtime_ns
+            except OSError:
+                return c.name, 0
+
+        for carpeta in sorted(carpetas, key=orden, reverse=True):
             if len(lista) == maximo:
                 break
             try:

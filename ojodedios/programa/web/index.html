@@ -30,6 +30,7 @@
       <button id="mandar" type="submit">Preguntar</button>
       <button id="callar" type="button" hidden>Callar</button>
     </form>
+    <button id="voz-leer" type="button" aria-pressed="false" hidden>Leer en voz alta</button>
     <p id="adonde" hidden></p>
   </section>
 </div>
@@ -114,6 +115,12 @@
     <p id="error-cabecera" class="fallo" role="alert"></p>
     <label class="campo"><span>Peticiones por segundo</span><input id="ritmo" name="ritmo" type="text" inputmode="decimal" placeholder="10" aria-describedby="error-ritmo"></label>
     <p id="error-ritmo" class="fallo" role="alert"></p>
+    <fieldset id="semillas" name="semillas" class="campo">
+      <legend>Rutas de esquema (OpenAPI / Postman)</legend>
+      <input id="semillas-fichero" type="file" accept=".json,application/json">
+      <p id="semillas-info" class="espera"></p>
+      <p id="error-semillas" class="fallo" role="alert"></p>
+    </fieldset>
     <label class="campo"><span>Nombre del escaneo</span><input name="nombre" type="text" placeholder="Acme" aria-describedby="error-nombre"></label>
     <p id="error-nombre" class="fallo" role="alert"></p>
   </details>
@@ -180,6 +187,10 @@
   <div class="barra">
     <button id="volver" type="button">Volver</button>
     <h1 id="titulo-informe" tabindex="-1"></h1>
+    <button id="ver-grafo" type="button" aria-pressed="false">Ver grafo</button>
+    <button id="exportar-sarif" type="button">SARIF</button>
+    <button id="exportar-json" type="button">JSON</button>
+    <button id="exportar-csv" type="button">CSV</button>
     <button id="repasar" type="button" aria-expanded="false" aria-controls="panel">Repasar</button>
     <button id="hablar" type="button" aria-pressed="false">Hablar con Zeus</button>
     <button id="abrir-informe" type="button">Abrir en el navegador</button>
@@ -214,7 +225,7 @@
   <fieldset class="opciones dos">
     <legend>¿Cómo se dibuja?</legend>
     <label><input type="radio" name="aspecto" value="ascii"><span>ASCII <small>Esculturas hechas de letras, como una terminal.</small></span></label>
-    <label><input type="radio" name="aspecto" value="render"><span>Renderizado <small>Premium 4K: relieve, luz, reflejos y rayos continuos.</small></span></label>
+    <label><input type="radio" name="aspecto" value="render"><span>Renderizado <small>En 3D: gira, habla y le da la luz. Pide más al equipo.</small></span></label>
   </fieldset>
 
   <fieldset id="kratos-caja" class="opciones dos" hidden>
@@ -265,11 +276,15 @@
     <label><input type="radio" name="voz" value="reglas"><span>Nadie <small>Son frases hechas.</small></span></label>
     <label><input type="radio" name="voz" value="claude"><span>Claude <small>El programa, con tu cuenta.</small></span></label>
     <label><input type="radio" name="voz" value="api"><span>Claude con clave <small>La API, que se paga aparte.</small></span></label>
+    <label><input type="radio" name="voz" value="gemini"><span>Gemini <small>La IA de Google, con tu clave.</small></span></label>
+    <label><input type="radio" name="voz" value="grok"><span>Grok <small>La IA de xAI, con tu clave.</small></span></label>
+    <label><input type="radio" name="voz" value="openai"><span>OpenAI <small>La de ChatGPT, con tu clave.</small></span></label>
     <label><input type="radio" name="voz" value="ollama"><span>Ollama <small>Una IA en este equipo.</small></span></label>
-    <label><input type="radio" name="voz" value="compat"><span>API compatible <small>LM Studio, vLLM, Groq, OpenAI (EYEOFGOD_IA_URL).</small></span></label>
+    <label><input type="radio" name="voz" value="compat"><span>Otra API <small>Groq, OpenRouter, LM Studio, vLLM…</small></span></label>
     <label><input type="radio" name="voz" value="nada"><span>Que no hable</span></label>
     <p id="llega" aria-live="polite"></p>
     <p id="falta" class="destacado" hidden></p>
+    <div id="llave" hidden></div>
     <label id="modelo-caja" class="campo" hidden><span>Modelo</span><input type="text" name="modelo" maxlength="80" placeholder="El suyo de siempre" spellcheck="false" autocapitalize="none"></label>
   </fieldset>
 

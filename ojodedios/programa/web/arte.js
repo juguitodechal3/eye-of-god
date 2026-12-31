@@ -13,9 +13,30 @@ const Arte = (() => {
     if (texto !== escrito) [escrito, cifrado] = [texto, codigos(texto.normalize("NFD").replace(/\p{M}/gu, "").replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο]/g, (l) => LATINAS[GRIEGAS.indexOf(l)]))];
     return cifrado;
   };
-  /* Con qué se dibuja, de menos a más tinta (medida en JetBrains Mono). Con unos y ceros casi todo lo cuenta el brillo. */
-  const TONOS = { codigo: codigos(" .,:~+*xsoa#%8W@"), griego: codigos(" .,:~+ιτλεαπξψΩΦ"), binario: codigos(" .,:::0000000000") };
+  /* Con qué se dibuja, de menos a más tinta (ordenado por peso visual). Con Bayer 4×4 se evitan bandas planas. */
+  const TONOS = {
+    codigo: codigos(" .,:;itcxosa#8%@"),
+    griego: codigos(" .,:~+ιτλεαπξψΩΦ"),
+    binario: codigos(" .,:;00101101011"),
+  };
   const HEBRAS = codigos("|//~~--~~\\\\|"); // un trazo cada 15 grados, según hacia dónde apunta
+  const BAYER = Float32Array.from([
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
+  ], (v) => v / 16 - 0.5);
+  /* Dónde abre la boca cada escultura (unidades de dioses.js). Hades no abre boca: exhala niebla espectral. */
+  const BOCAS = {
+    zeus: { x: 0, y: -0.33, z: 0.63, rx: 0.145, ry: 0.060 },
+    kratos: { x: 0, y: -0.315, z: 0.64, rx: 0.140, ry: 0.058 },
+    kratos_joven: { x: 0, y: -0.312, z: 0.63, rx: 0.150, ry: 0.062 },
+    poseidon: { x: 0, y: -0.33, z: 0.62, rx: 0.135, ry: 0.055 },
+    hades: { x: 0, y: -0.34, z: 0.64, rx: 0.120, ry: 0.090, espectro: true },
+    atenea: { x: 0, y: -0.232, z: 0.56, rx: 0.115, ry: 0.048 },
+    odin: { x: 0, y: -0.33, z: 0.62, rx: 0.135, ry: 0.055 },
+    anubis: { x: 0, y: -0.165, z: 0.88, rx: 0.110, ry: 0.052 },
+  };
   const { sqrt, abs, min, max, floor, round, sin, cos, atan2, exp, PI } = Math;
   const entre = (x, a, b) => min(b, max(a, x));
   const suave = (x) => { x = entre(x, 0, 1); return x * x * (3 - 2 * x); };
@@ -32,12 +53,12 @@ const Arte = (() => {
   const ALTURA = 2.12; // lo que mide la figura en las unidades de la escultura
   const DATOS = 11; // de cada punto: sitio (3), hacia dónde mira (3), hacia dónde va su mechón (3), claridad y materia
   const DESDE = [[0, 0], [-0.62, 0], [0.62, 0], [0, 0.42], [0, -0.42]]; // giro y cabeceo de cada vista: entre todas no quedan huecos
-  const DETALLE = 124; // filas por vista, el doble de las que ocupa en pantalla
+  const DETALLE = 128; // equilibrio entre detalle de silueta y rapidez en composición (< 10 ms/cuadro)
 
   /* Se para tras cada fila: así esculpir se reparte y no se nota. Con `fino` por debajo de 1 salen menos mechones y más gordos. */
   function* tallar(cual = "zeus", fino = 1) {
     const { piezas, materia, ojo, clima, golpe, fondo = 0.95, pose = 0, vistas = [] } = Dioses[cual], figura = Dioses.reunir(piezas);
-    const filas = DETALLE, columnas = round(filas * 0.86), escala = ALTURA / filas, e = 0.012;
+    const filas = DETALLE, columnas = round(filas * 0.86), escala = ALTURA / filas, e = 0.0115;
     const puntos = [], visto = new Uint8Array(columnas * filas);
     for (const [giro, cabeceo] of [...DESDE, ...vistas]) {
       const cg = cos(giro), sg = sin(giro), cc = cos(cabeceo), sc = sin(cabeceo);
@@ -90,7 +111,8 @@ const Arte = (() => {
   // ---- composición: qué letra y qué color va en cada casilla ----
 
   const QUE = { nada: 0, lluvia: 1, halo: 2, marca: 3, figura: 4, corona: 5, ojo: 6, rayo: 7, rotulo: 8 };
-  const LUZ = [-0.50, 0.56, 0.66], RELLENO = [0.86, -0.06, 0.26]; // de frente, color hueso; de atrás, color de tormenta
+  const LUZ = unitario([-0.48, 0.56, 0.68]), RELLENO = unitario([0.84, -0.02, 0.34]); // clave hueso; contra fría y lateral
+  const SEMI = unitario([LUZ[0], LUZ[1], LUZ[2] + 1]); // semivector Blinn-Phong para brillo metálico/oro
   const HALO = 0.85, FIBRAS = 162, HILOS = 512; // el halo va de ahí a 1; en cada hilo cae una gota
   const GRAVES = ["baja", "media", "alta", "critica"]; // si dos marcas caen en la misma fibra, se ve la peor
   const AZAR = Array.from({ length: HILOS }, (_, i) => ruido(i, 3));
@@ -110,7 +132,7 @@ const Arte = (() => {
       columnas, filas, forma, casillas, letra: hoja(Uint8Array), que: hoja(Uint8Array), rojo: hoja(), verde: hoja(), azul: hoja(), ...memoria,
       donde: "", lejos: hoja(), vuelta: hoja(), azar: hoja(), nubes: hoja(), energia: hoja(), pintada: hoja(Uint32Array),
       postura: null, estatua: { letra: hoja(Uint8Array), que: hoja(Uint8Array), rojo: hoja(), verde: hoja(), azul: hoja() },
-      hondo: hoja(), cuantos: hoja(), luz: hoja(), sombra: hoja(), destello: hoja(), dos: hoja(), seno: hoja(), parte: hoja(Uint8Array),
+      hondo: hoja(), cuantos: hoja(), luz: hoja(), sombra: hoja(), espec: hoja(), borde: hoja(), destello: hoja(), dos: hoja(), seno: hoja(), parte: hoja(Uint8Array),
     };
     const liso = (x, y) => { // ruido sin escalones
       const c = floor(x), f = floor(y), u = suave(x - c), v = suave(y - f);
@@ -257,14 +279,13 @@ const Arte = (() => {
     }
   };
 
-  /* La nube vista desde una postura: a qué casilla va cada punto y cuánta luz le da. Los que caen juntos se reparten la casilla,
-     y así el brillo cambia poco a poco según gira. `foco` es una luz que se enciende con cada rayo. */
+  /* La nube vista desde una postura: a qué casilla va cada punto, su luz directa, contra, brillo especular y borde Fresnel. */
   const girar = (q, { puntos: nube }, { c: cx, f: cy, alto }, giro, cabeceo, foco) => {
-    const { columnas, filas, hondo, cuantos, luz, sombra, destello, dos, seno, parte } = q;
+    const { columnas, filas, hondo, cuantos, luz, sombra, espec, borde, destello, dos, seno, parte } = q;
     hondo.fill(-9);
     cuantos.fill(0);
     const cg = cos(giro), sg = sin(giro), cc = cos(cabeceo), sc = sin(cabeceo), porFila = alto / ALTURA, porColumna = porFila / q.forma;
-    const [l0, l1, l2] = LUZ, [r0, r1, r2] = RELLENO, [d0, d1, d2] = foco?.desde ?? LUZ, fuerza = foco?.fuerza ?? 0, JUNTOS = 0.05;
+    const [l0, l1, l2] = LUZ, [r0, r1, r2] = RELLENO, [h0, h1, h2] = SEMI, [d0, d1, d2] = foco?.desde ?? LUZ, fuerza = foco?.fuerza ?? 0, JUNTOS = 0.05;
     for (let i = 0; i < nube.length; i += DATOS) {
       const nx = nube[i + 3], ny = nube[i + 4], nz = nube[i + 5], nh = nz * cg - nx * sg, vz = nh * cc - ny * sc;
       if (vz < 0.02) continue; // da la espalda
@@ -273,68 +294,116 @@ const Arte = (() => {
       if (c < 0 || f < 0 || c >= columnas || f >= filas) continue;
       const k = f * columnas + c;
       if (z < hondo[k] - JUNTOS) continue; // lo tapa otro
-      if (z > hondo[k] + JUNTOS) cuantos[k] = luz[k] = sombra[k] = destello[k] = dos[k] = seno[k] = 0;
+      if (z > hondo[k] + JUNTOS) cuantos[k] = luz[k] = sombra[k] = espec[k] = borde[k] = destello[k] = dos[k] = seno[k] = 0;
       if (z > hondo[k]) { hondo[k] = z; parte[k] = nube[i + 10]; }
       const vx = nx * cg + nz * sg, vy = ny * cc + nh * sc, claro = nube[i + 9]; // la luz no gira con la cabeza
       const directa = max(0, l0 * vx + l1 * vy + l2 * vz), detras = max(0, r0 * vx + r1 * vy + r2 * vz);
+      const medio = max(0, h0 * vx + h1 * vy + h2 * vz), rebote = max(0, -vy * 0.8 + vz * 0.35);
+      const fv = 1 - min(1, vz), fres = fv * fv * entre(0.45 + 0.50 * abs(vx) + 0.45 * max(0, vy), 0.35, 1.25);
+      const m2 = medio * medio, m4 = m2 * m2;
       cuantos[k]++;
-      luz[k] += claro * (0.05 + 0.82 * directa * directa + 0.12 * directa);
-      sombra[k] += claro * 0.60 * detras * detras;
-      if (fuerza) destello[k] += claro * fuerza * max(0, d0 * vx + d1 * vy + d2 * vz) ** 2;
+      luz[k] += claro * (0.04 + 0.80 * directa * directa + 0.16 * directa + 0.08 * rebote);
+      sombra[k] += claro * (0.68 * detras * detras + 0.10 * rebote);
+      espec[k] += claro * (m4 * m4 * m4 * m4 * 1.15 + m4 * medio * 0.20);
+      borde[k] += max(0.28, claro) * fres;
+      if (fuerza) { const fc = max(0, d0 * vx + d1 * vy + d2 * vz); destello[k] += claro * fuerza * fc * fc; }
       const tx = nube[i + 6], ty = nube[i + 7], tz = nube[i + 8], u = tx * cg + tz * sg, v = ty * cc + (tz * cg - tx * sg) * sc;
       dos[k] += v * v - u * u; // con el ángulo doble, un trazo y el contrario no se anulan
       seno[k] += 2 * u * v;
     }
   };
 
-  /* El dios. Donde le da la luz, letras con mucha tinta; en los surcos del pelo, trazos que siguen el mechón. */
-  const grabar = (q, { forja = 1, tiempo, letras = "codigo" }, tinte, lugar) => {
-    const { columnas, forma, estatua, cuantos, luz, sombra, destello, dos, seno, parte, tinta, hebra, azar } = q;
+  /* El dios esculpido: Bayer 4×4 suave, brillo especular metálico, luz de borde Fresnel, contornos de silueta y pulso crítico. */
+  const grabar = (q, { forja = 1, tiempo, letras = "codigo", emocion = 0 }, tinte, lugar) => {
+    const { columnas, filas, forma, estatua, cuantos, hondo, luz, sombra, espec, borde, destello, dos, seno, parte, tinta, hebra, azar } = q;
     estatua.letra.fill(0);
-    const oro = tinte.oro, color = [0, 0, 0], de = tinte.materias, tonos = TONOS[letras], cifras = letras === "binario";
+    const oro = tinte.oro, relamp = tinte.relampago, crit = tinte.critica, iris = tinte.iris, color = [0, 0, 0];
+    const de = tinte.materias, tonos = TONOS[letras], cifras = letras === "binario", griego = letras === "griego";
+    const pulso = emocion > 0.02 ? emocion * (0.72 + 0.28 * sin(tiempo * 7.5)) : 0;
     for (let i = 0; i < q.casillas; i++) {
       const n = cuantos[i];
       if (!n) { tinta[i] = 0; continue; }
-      const a = luz[i] / n, b = sombra[i] / n, d = destello[i] / n, todo = a + b + d, brillo = min(1, todo ** 0.80);
-      if (brillo < 0.085) { tinta[i] = 0; continue; } // lo casi negro se queda negro
-      const { propia, otra, pelo, corona, viva } = de[parte[i]];
-      for (let k = 0; k < 3; k++) color[k] = (a * propia[k] + b * otra[k] + d * oro[k]) / todo;
+      const c = i % columnas, f = floor(i / columnas);
+      const { propia, otra, pelo, corona, viva, metal = 0, oscura = 0 } = de[parte[i]];
+      const a = luz[i] / n, b = sombra[i] / n, d = destello[i] / n;
+      const sp = (espec[i] / n) * (corona ? 0.90 : metal ? 0.68 : oscura ? 0.62 : pelo ? 0.14 : 0.16);
+      const br = (borde[i] / n) * (oscura ? 1.05 : corona || metal ? 0.95 : 0.72);
+      // Detección de silueta y saltos bruscos de profundidad frente a los 4 vecinos.
+      const z0 = hondo[i];
+      const vIzq = c > 0 && cuantos[i - 1] > 0, vDer = c + 1 < columnas && cuantos[i + 1] > 0;
+      const vArr = f > 0 && cuantos[i - columnas] > 0, vAba = f + 1 < filas && cuantos[i + columnas] > 0;
+      const zIzq = vIzq ? hondo[i - 1] : z0 - 0.55, zDer = vDer ? hondo[i + 1] : z0 - 0.55;
+      const zArr = vArr ? hondo[i - columnas] : z0 - 0.55, zAba = vAba ? hondo[i + columnas] : z0 - 0.55;
+      const silueta = !vIzq || !vDer || !vArr || !vAba;
+      const salto = max(z0 - zIzq, z0 - zDer, z0 - zArr, z0 - zAba);
+      const esFilo = silueta || (salto > 0.25 && br > 0.28);
+
+      const luzBorde = br * (0.56 + (esFilo ? 0.44 : 0.0) + pulso * 0.85);
+      const todo = a + b + d + sp + luzBorde * 0.72 + 1e-4;
+      const crudo = min(1, (a + b + d + sp * 0.85 + luzBorde * 0.56) ** (oscura ? 0.74 : 0.82));
+      const contraste = suave(entre((crudo - 0.03) / 0.97, 0, 1)) * 0.20 + crudo * 0.80;
+      const brillo = min(1, max(contraste, silueta ? 0.34 + br * 0.40 + pulso * 0.30 : 0));
+      if (brillo < 0.072 && !silueta) { tinta[i] = 0; continue; }
+
+      const tBorde = pulso > 0.05 ? crit : corona ? oro : oscura ? iris : metal ? relamp : iris;
+      for (let k = 0; k < 3; k++) {
+        color[k] = (
+          a * propia[k] +
+          b * otra[k] +
+          d * oro[k] +
+          sp * (corona ? relamp[k] : propia[k] * 0.4 + relamp[k] * 0.6) +
+          luzBorde * 0.68 * (silueta && pulso > 0.05 ? mezcla(oro[k], crit[k], 0.7) : tBorde[k])
+        ) / todo;
+      }
+
       let letra, fuerza;
-      if (pelo && brillo < (cifras ? 0.20 : 0.51)) {
+      if (silueta && !cifras && !griego && br > 0.30) {
+        const gx = zDer - zIzq, gy = (zAba - zArr) * 0.85;
+        const ang = resto(atan2(gy, gx) + PI, PI);
+        const trazo = ang < 0.42 || ang > 2.72 ? 124 : ang < 1.15 ? 47 : ang < 2.0 ? (gy < 0 ? 95 : 45) : 92; // | / _ - \
+        if (tinta[i] < 16 || abs(tinta[i] - (20 + (trazo & 7))) > 0) tinta[i] = tinta[i] >= 16 ? tinta[i] : trazo;
+        letra = tinta[i] >= 16 ? tinta[i] : trazo;
+        fuerza = min(1.08, 0.46 + br * 0.62 + sp * 0.35 + pulso * 0.35);
+      } else if (pelo && brillo < (cifras ? 0.24 : 0.56)) {
         const hacia = resto(atan2(seno[i], dos[i]) / 2 / (PI / 12), 12);
-        if (abs(resto(hacia - hebra[i] + 6, 12) - 6) > 0.72) hebra[i] = round(hacia) % 12; // no cambia por un pelo: así no tiembla
+        if (abs(resto(hacia - hebra[i] + 6, 12) - 6) > 0.72) hebra[i] = round(hacia) % 12;
         letra = HEBRAS[hebra[i]];
-        fuerza = 0.15 + 0.70 * (brillo / 0.51) ** 1.4;
+        fuerza = 0.20 + 0.78 * (brillo / 0.56) ** 1.18 + sp * 0.32;
       } else {
-        const nivel = min(14.99, brillo ** 0.80 * 15);
-        if (abs(nivel + 0.5 - tinta[i]) > 0.75) tinta[i] = floor(nivel) + 1;
+        const dither = BAYER[(f & 3) * 4 + (c & 3)] * (cifras ? 0.42 : 0.48);
+        const nivel = entre(brillo ** 0.82 * 14.2 + dither, 0.1, 14.99);
+        if (tinta[i] >= 16 || abs(nivel + 0.5 - tinta[i]) > 0.75) tinta[i] = floor(nivel) + 1;
         letra = tonos[tinta[i]];
-        fuerza = cifras ? 0.10 + 1.0 * brillo : 0.16 + 0.88 * brillo ** 0.72;
-        if (cifras && tinta[i] > 5) letra = 48 + (azar[i] > 0.5);
+        if (esFilo && !cifras && !griego && salto > 0.44 && br > 0.38 && brillo > 0.32) {
+          letra = abs(zDer - zIzq) > abs(zAba - zArr) ? 124 : 45;
+        }
+        fuerza = cifras ? 0.16 + 0.94 * brillo : 0.22 + 0.88 * brillo ** 0.74;
+        if (cifras && tinta[i] > 5) letra = 48 + ((azar[i] + (c + f) * 0.37) % 1 > 0.46 ? 1 : 0);
+        if (sp > 0.35) fuerza = min(1.12, fuerza + sp * 0.30);
       }
       if (forja < 1) { // recién forjado sale al rojo blanco, y se enfría
-        const x = (i % columnas + 0.5 - lugar.c) * forma, y = floor(i / columnas) + 0.5 - lugar.f + lugar.alto * 0.40;
+        const x = (c + 0.5 - lugar.c) * forma, y = f + 0.5 - lugar.f + lugar.alto * 0.40;
         const calor = 1 - (forja * 1.55 - sqrt(x * x + y * y) / lugar.alto - 0.16 * azar[i]) / 0.42;
         if (calor > 1) continue;
         if (calor > 0) {
-          const vivo = calor > 0.6 ? tinte.relampago : oro, k = min(1, calor * 1.5);
-          for (let n = 0; n < 3; n++) color[n] = mezcla(color[n], vivo[n], k);
-          fuerza = mezcla(fuerza, 1, calor * calor);
-          if (calor > 0.45) letra = 33 + floor(ruido(i, floor(tiempo * 22)) * 93);
+          const vivo = calor > 0.58 ? relamp : oro, k = min(1, calor * 1.55);
+          for (let m = 0; m < 3; m++) color[m] = mezcla(color[m], vivo[m], k);
+          fuerza = mezcla(fuerza, 1.08, calor * calor);
+          if (calor > 0.40) letra = 33 + floor(ruido(i, floor(tiempo * 24)) * 93);
         }
       }
-      poner(estatua, i, letra, corona ? QUE.corona : QUE.figura, color, fuerza * viva);
+      poner(estatua, i, letra, corona ? QUE.corona : QUE.figura, color, min(1.15, fuerza * viva));
     }
   };
   const QUIETO = 0.002; // radianes: ni una décima de casilla
-  /* Casi siempre está quieto. Mientras no gire ni cambie su luz, vale el de la imagen anterior. */
+  /* Casi siempre está quieto. Mientras no gire ni cambie su luz o emoción, vale el de la imagen anterior. */
   const figura = (q, e, tinte, lugar) => {
-    const { nube, giro = 0, cabeceo = 0, forja = 1, foco, letras } = e, { estatua, postura: p } = q;
-    const igual = p?.nube === nube && p.tinte === tinte && p.letras === letras && p.c === lugar.c && p.f === lugar.f && p.alto === lugar.alto && abs(p.giro - giro) < QUIETO && abs(p.cabeceo - cabeceo) < QUIETO;
-    if (!igual || forja < 1 || foco) {
+    const { nube, giro = 0, cabeceo = 0, forja = 1, foco, letras, emocion = 0 } = e, { estatua, postura: p } = q;
+    const igual = p?.nube === nube && p.tinte === tinte && p.letras === letras && p.c === lugar.c && p.f === lugar.f && p.alto === lugar.alto && abs(p.giro - giro) < QUIETO && abs(p.cabeceo - cabeceo) < QUIETO && abs((p.emocion ?? 0) - emocion) < 0.015;
+    if (!igual || forja < 1 || foco || emocion > 0.02) {
       girar(q, nube, lugar, giro, cabeceo, foco);
       grabar(q, e, tinte, lugar);
-      q.postura = forja < 1 || foco ? null : { ...lugar, nube, tinte, letras, giro, cabeceo };
+      q.postura = forja < 1 || foco || emocion > 0.02 ? null : { ...lugar, nube, tinte, letras, giro, cabeceo, emocion };
     }
     for (let i = 0; i < q.casillas; i++) {
       if (!estatua.letra[i]) continue;
@@ -346,34 +415,146 @@ const Arte = (() => {
     }
   };
 
+  /* Proyecta un punto 3D de la escultura (ojo, boca) a coordenadas de casilla en pantalla. */
+  const proyectar = (px, py, pz, e, lugar, forma) => {
+    const giro = e.giro ?? 0, cabeceo = e.cabeceo ?? 0, unidad = lugar.alto / ALTURA, hondo = pz * cos(giro) - px * sin(giro);
+    return { c: lugar.c + (px * cos(giro) + pz * sin(giro)) * unidad / forma, f: lugar.f - (py * cos(cabeceo) + hondo * sin(cabeceo)) * unidad, unidad };
+  };
   /* Dónde cae en pantalla el ojo vivo, el que no se esconde cuando mira hacia los mandos. */
   const sitioDelOjo = (e, lugar, forma) => {
-    const { x, y, z, r } = e.nube?.ojo ?? Dioses.zeus.ojo, giro = e.giro ?? 0, cabeceo = e.cabeceo ?? 0, unidad = lugar.alto / ALTURA, hondo = z * cos(giro) - x * sin(giro);
-    return { c: lugar.c + (x * cos(giro) + z * sin(giro)) * unidad / forma, f: lugar.f - (y * cos(cabeceo) + hondo * sin(cabeceo)) * unidad, r: r * unidad };
+    const { x, y, z, r } = e.nube?.ojo ?? Dioses.zeus.ojo, p = proyectar(x, y, z, e, lugar, forma);
+    return { c: p.c, f: p.f, r: r * p.unidad };
   };
-  /* Al cerrarse se ve el de piedra que hay debajo. */
+  /* Ojo vivo almendrado y hundido en la cuenca, con párpados tallados, anillo limbal, iris radial y rebote de luz en la mejilla. */
   const ojoVivo = (q, e, tinte, { c: ex, f: ey, r: er }) => {
-    const { columnas, filas, forma, letra } = q, ojo = { x: 0, y: 0, abierto: 1, fulgor: 0, ...e.ojo };
+    const { columnas, filas, forma, letra } = q, ojo = { x: 0, y: 0, abierto: 1, fulgor: 0, ...e.ojo }, emo = e.emocion ?? 0;
     if (ojo.abierto < 0.02) return;
-    for (let f = max(0, floor(ey - er * 2.4)); f <= min(filas - 1, ey + er * 2.4); f++) {
-      for (let c = max(0, floor(ex - er * 2.6 / forma)); c <= min(columnas - 1, ex + er * 2.6 / forma); c++) {
-        const i = f * columnas + c, u = (c + 0.5 - ex) * forma / er, v = (f + 0.5 - ey) / er, r = sqrt(u * u + v * v * 1.6);
-        const parpado = 0.70 * sqrt(max(0, 1 - u * u)) ** 1.3 * ojo.abierto;
+    const tGlow = emo > 0.25 ? tinte.critica : ojo.fulgor > 0.4 ? tinte.oro : tinte.iris;
+    for (let f = max(0, floor(ey - er * 2.5)); f <= min(filas - 1, ey + er * 2.5); f++) {
+      for (let c = max(0, floor(ex - er * 2.7 / forma)); c <= min(columnas - 1, ex + er * 2.7 / forma); c++) {
+        const i = f * columnas + c, u = (c + 0.5 - ex) * forma / er, v = (f + 0.5 - ey) / er, r = sqrt(u * u + v * v * 1.9);
+        const parpado = 0.50 * sqrt(max(0, 1 - u * u)) ** 1.15 * ojo.abierto;
         if (abs(v) > parpado) {
-          if (ojo.abierto > 0.3 && abs(v) < parpado + 0.24 && abs(u) < 1.12) letra[i] = q.que[i] = 0; // el borde de los párpados
-          else if (letra[i]) { // y su resplandor en la piel
-            const luz = ojo.abierto * exp(-r * 1.15) * (0.55 + 0.45 * ojo.fulgor) * (0.35 + max(q.rojo[i], q.verde[i], q.azul[i]) / 255);
-            alumbrar(q, i, ojo.fulgor > 0.4 ? tinte.oro : tinte.iris, luz);
+          if (ojo.abierto > 0.25 && abs(v) < parpado + 0.19 && abs(u) < 1.06) {
+            const pend = (v > 0 ? -1 : 1) * u;
+            const trazo = abs(u) < 0.36 ? (v < 0 ? 45 : 95) : pend > 0 ? 47 : 92; // _ - / \
+            poner(q, i, trazo, QUE.ojo, emo > 0.2 ? tinte.critica : tinte.tormenta, v < 0 ? 0.42 : 0.26);
+          } else if (letra[i]) {
+            const luz = ojo.abierto * exp(-r * 1.25) * (0.48 + 0.48 * ojo.fulgor + 0.28 * emo) * (0.30 + max(q.rojo[i], q.verde[i], q.azul[i]) / 255);
+            alumbrar(q, i, tGlow, luz);
           }
           continue;
         }
-        const iu = u - ojo.x * 0.34, iv = v - ojo.y * 0.18, ri = sqrt(iu * iu + iv * iv) / 0.60, pupila = 0.40 - 0.14 * ojo.fulgor;
-        if (abs(iu + 0.20) < 0.10 && abs(iv + 0.22) < 0.12) poner(q, i, 64, QUE.ojo, tinte.tinta, 1);
-        else if (ri < pupila) letra[i] = q.que[i] = 0;
-        else if (ri < 1) {
-          poner(q, i, ri > 0.80 ? 64 : "|/-\\".charCodeAt((round(atan2(iu, -iv) / (PI / 4)) + 8) % 4), QUE.ojo, tinte.iris, ri > 0.60 ? 1 : 0.62);
-          if (ojo.fulgor) alumbrar(q, i, tinte.relampago, ojo.fulgor * 0.8);
-        } else poner(q, i, conTinta(0.72 - 0.38 * r * r), QUE.ojo, tinte.tinta, 0.95 - 0.40 * r * r);
+        const iu = u - ojo.x * 0.36, iv = v - ojo.y * 0.20, ri = sqrt(iu * iu + iv * iv) / 0.54, pupila = 0.36 - 0.12 * max(ojo.fulgor, emo * 0.6);
+        const ang = (round(atan2(iu, -iv) / (PI / 4)) + 8) % 4;
+        if (abs(iu + 0.18) < 0.095 && abs(iv + 0.18) < 0.115) {
+          poner(q, i, 64, QUE.ojo, tinte.relampago, 1.12);
+        } else if (ojo.fulgor > 0.32 && abs(iu - 0.16) < 0.075 && abs(iv - 0.16) < 0.09) {
+          poner(q, i, 42, QUE.ojo, tinte.tinta, 0.95);
+        } else if (ri < pupila) {
+          letra[i] = q.que[i] = 0;
+        } else if (ri < 1) {
+          const ch = ri > 0.84 ? 35 : ri < 0.56 ? 42 : "|/-\\".charCodeAt(ang); // # exterior, * anillo interno, fibras radiales
+          poner(q, i, ch, QUE.ojo, emo > 0.35 && ri > 0.72 ? tinte.critica : tinte.iris, ri > 0.84 ? 0.86 : ri > 0.52 ? 1.04 : 0.78);
+          if (ojo.fulgor || emo > 0.1) alumbrar(q, i, tinte.relampago, ojo.fulgor * 0.75 + emo * 0.32);
+        } else {
+          poner(q, i, conTinta(0.60 - 0.34 * r * r), QUE.ojo, tinte.tinta, 0.82 - 0.38 * r * r);
+        }
+      }
+    }
+  };
+
+  /* Labios vivos / articulación ASCII sincronizada con las vocales reales. Hades exhala humo espectral. */
+  const bocaViva = (q, e, tinte, lugar) => {
+    const habla = e.habla ?? 0;
+    if (habla < 0.04) return;
+    const { columnas, filas, forma, azar } = q, clave = e.escultura ?? e.nube?.dios ?? "zeus";
+    const info = BOCAS[clave] ?? BOCAS.zeus, p = proyectar(info.x, info.y, info.z, e, lugar, forma);
+    if (info.espectro) {
+      const t = e.tiempo;
+      for (let n = 0; n < 11; n++) {
+        const vida = resto(t * (0.95 + 0.45 * ruido(n, 3)) + n * 0.17, 1);
+        const cx = p.c + (sin(t * 3.4 + n * 1.9) * 0.11 + ((n % 5) - 2) * 0.042) * p.unidad / forma;
+        const fy = p.f + (0.08 - vida * 0.56) * p.unidad;
+        const col = round(cx), fil = round(fy);
+        if (col < 0 || col >= columnas || fil < 0 || fil >= filas) continue;
+        const br = sin(vida * PI) * habla * 1.05;
+        if (br > 0.14) poner(q, fil * columnas + col, "~().".charCodeAt(n % 4), QUE.ojo, n % 3 === 0 ? tinte.relampago : tinte.iris, min(1.12, br));
+      }
+      return;
+    }
+    const vocal = e.vocal ?? 0.55, anchoBoca = e.anchoBoca ?? 1.0;
+    const rx = info.rx * p.unidad * (0.88 + 0.24 * anchoBoca), ry = info.ry * p.unidad * (0.22 + 0.72 * habla * (0.45 + 0.55 * vocal));
+    const f0 = max(0, floor(p.f - ry - 1.5)), f1 = min(filas - 1, floor(p.f + ry + 1.5));
+    const c0 = max(0, floor(p.c - rx / forma - 1.5)), c1 = min(columnas - 1, floor(p.c + rx / forma + 1.5));
+    const colLabio = (e.emocion ?? 0) > 0.3 ? tinte.critica : tinte.iris;
+    for (let f = f0; f <= f1; f++) {
+      for (let c = c0; c <= c1; c++) {
+        const u = (c + 0.5 - p.c) * forma / max(0.5, rx), v = (f + 0.5 - p.f) / max(0.45, ry), d = u * u + v * v * 1.15;
+        if (d > 1.75) continue;
+        const i = f * columnas + c;
+        if (d < 0.76) {
+          poner(q, i, 32, QUE.figura, colLabio, 0);
+        } else if (d < 1.28) {
+          const ch = v < -0.18 ? 45 : v > 0.22 ? 95 : 126; // - _ ~
+          poner(q, i, ch, QUE.figura, (e.emocion ?? 0) > 0.25 ? tinte.critica : tinte.tinta, 0.52 + 0.32 * habla);
+        } else if (azar[i] > 0.55) {
+          alumbrar(q, i, colLabio, 0.24 * habla);
+        }
+      }
+    }
+  };
+
+  /* Atmósfera ASCII propia de cada dios alrededor del busto (sin tapar el rostro). */
+  const efectosDios = (q, e, tinte, lugar) => {
+    const { columnas, filas, forma, que } = q, clave = e.escultura ?? e.nube?.dios ?? "zeus", t = e.tiempo, emo = e.emocion ?? 0;
+    const rad = lugar.alto * 0.64, total = emo > 0.15 ? 36 : 26;
+    const traza = (c, f, ch, color, fuerza) => {
+      const col = round(c), fil = round(f);
+      if (col < 0 || col >= columnas || fil < 0 || fil >= filas) return;
+      const i = fil * columnas + col;
+      if (que[i] >= QUE.figura && que[i] !== QUE.lluvia) return; // no tapa la cara ni el ojo
+      poner(q, i, ch, QUE.rayo, color, min(1.08, fuerza));
+    };
+    for (let n = 0; n < total; n++) {
+      const s = ruido(n, 71), s2 = ruido(n, 103);
+      if (clave === "kratos" || clave === "kratos_joven") {
+        const vida = resto(t * (0.28 + 0.26 * s) + s2, 1);
+        const lado = (n % 2 ? 1 : -1) * (0.48 + 0.50 * s) + sin(t * 2.2 + n * 1.7) * 0.08;
+        const c = lugar.c + lado * rad / forma, f = lugar.f + (0.72 - vida * 1.44) * rad;
+        const col = n % 3 === 0 ? tinte.relampago : emo > 0.15 ? tinte.critica : tinte.oro;
+        const fr = (1 - vida * 0.85) * (0.62 + 0.45 * s2 + emo * 0.25);
+        traza(c, f, vida < 0.35 ? 42 : vida < 0.72 ? 43 : 39, col, fr); // * + '
+        if (s > 0.45) traza(c - sin(t * 2 + n) * 0.5, f + 1, 46, tinte.oro, fr * 0.55); // estela
+      } else if (clave === "hades") {
+        const vida = resto(t * (0.20 + 0.16 * s) + s2, 1);
+        const lado = (n % 2 ? 1 : -1) * (0.50 + 0.45 * s) + sin(t * 1.6 + n * 2.1) * 0.12;
+        const c = lugar.c + lado * rad / forma, f = lugar.f + (0.62 - vida * 1.38) * rad;
+        const fr = sin(vida * PI) * (0.62 + 0.38 * s);
+        const ch = "~().".charCodeAt(n % 4);
+        traza(c, f, ch, n % 2 ? tinte.iris : tinte.oro, fr);
+        if (s > 0.5) traza(c + (n % 2 ? 1 : -1) * 0.6, f + 1, 46, tinte.iris, fr * 0.52);
+      } else if (clave === "zeus") {
+        const parp = sin(t * 9.5 + n * 3.7) * sin(t * 3.1 + n);
+        if (parp < 0.35 && emo < 0.2) continue;
+        const ang = -PI * 0.88 + (n / total) * PI * 1.76;
+        const c = lugar.c + cos(ang) * rad * (0.72 + 0.24 * s) / forma;
+        const f = lugar.f + sin(ang) * rad * (0.74 + 0.14 * s2) - rad * 0.10;
+        const col = emo > 0.2 && n % 2 === 0 ? tinte.critica : parp > 0.7 ? tinte.relampago : tinte.iris;
+        traza(c, f, "/\\+*".charCodeAt((floor(t * 12) + n) % 4), col, 0.68 + 0.40 * s2);
+        if (parp > 0.68) traza(c + (n % 2 ? 1 : -1), f + (n % 3 === 0 ? -1 : 1), 46, tinte.oro, 0.62);
+      } else if (clave === "poseidon") {
+        const ang = t * 0.25 + n * (2 * PI / total);
+        const c = lugar.c + cos(ang) * rad * (0.74 + 0.22 * s) / forma;
+        const f = lugar.f + sin(ang * 1.2) * rad * 0.58 + sin(t * 2.1 + n) * 2;
+        traza(c, f, "~'*.".charCodeAt(n % 4), n % 2 ? tinte.iris : tinte.oro, 0.52 + 0.44 * (0.5 + 0.5 * sin(t * 3.2 + n * 1.7)));
+      } else {
+        const ang = t * (clave === "anubis" ? 0.14 : 0.18) + n * (2 * PI / total);
+        const c = lugar.c + cos(ang) * rad * (0.74 + 0.24 * s) / forma;
+        const f = lugar.f + sin(ang * 0.9) * rad * 0.64;
+        const ch = (clave === "odin" ? "*x+'" : clave === "atenea" ? "+*:'" : ".*:'").charCodeAt(n % 4);
+        const col = emo > 0.2 && n % 2 === 0 ? tinte.critica : (n % 2 ? tinte.oro : tinte.iris);
+        traza(c, f, ch, col, 0.50 + 0.42 * (0.5 + 0.5 * sin(t * 2.5 + n * 2.3)));
       }
     }
   };
@@ -629,6 +810,7 @@ const Arte = (() => {
     if (e.nube && e.forja !== 0) {
       figura(q, e, tinte, lugar);
       ojoVivo(q, e, tinte, ojo);
+      bocaViva(q, e, tinte, lugar);
     }
     if (e.cegado) { // con el fogonazo, lo demás se ve más oscuro
       const queda = 1 - 0.55 * e.cegado;
@@ -638,6 +820,7 @@ const Arte = (() => {
       const vuelta = (r.lugar ?? 0) * 2 * PI, lejos = e.lugar.radio * 1.08;
       rayo(q, { estilo: e.nube?.golpe, ...r, de: r.de ?? [ojo.c, ojo.f], a: r.a ?? [e.lugar.c + sin(vuelta) * lejos / q.forma, e.lugar.f - cos(vuelta) * lejos] }, tinte);
     }
+    if (e.nube && e.forja > 0.35 && !e.cinematica) efectosDios(q, e, tinte, lugar);
     cinematicaFrente(q, e, tinte);
     if (e.rotulo) rotulo(q, e.rotulo, tinte, e.tiempo);
     return q;
@@ -651,7 +834,7 @@ const Arte = (() => {
     hoja.width = ancho * ALFABETO.length;
     hoja.height = alto;
     const x = hoja.getContext("2d", { willReadFrequently: true });
-    x.font = `700 ${ancho / 0.6}px ${getComputedStyle(document.documentElement).getPropertyValue("--codigo")}`;
+    x.font = `700 ${min(alto * 1.06, ancho / 0.56)}px ${getComputedStyle(document.documentElement).getPropertyValue("--codigo")}`;
     x.textAlign = "center";
     x.textBaseline = "middle";
     for (let i = 0; i < ALFABETO.length; i++) {
@@ -659,7 +842,7 @@ const Arte = (() => {
       x.beginPath();
       x.rect(i * ancho, 0, ancho, alto);
       x.clip();
-      x.fillText(ALFABETO[i], (i + 0.5) * ancho, alto * 0.54);
+      x.fillText(ALFABETO[i], (i + 0.5) * ancho, alto * 0.52);
       x.restore();
     }
     const datos = x.getImageData(0, 0, hoja.width, alto).data, tinta = new Uint8Array(hoja.width * alto);
@@ -670,23 +853,23 @@ const Arte = (() => {
   const tenir = (leer) => {
     const de = (nombre) => leer(`--${nombre}`).trim().match(/[0-9a-f]{2}/gi).map((n) => parseInt(n, 16)), entrambos = (a, b, k) => a.map((n, i) => mezcla(n, b[i], k));
     const t = Object.fromEntries(["tinta", "oro", "iris", "tormenta", "fantasma", ...GRAVES].map((nombre) => [nombre, de(nombre)]));
-    const relampago = entrambos(t.oro, [255, 255, 255], 0.55), sombra = entrambos(t.tormenta, t.tinta, 0.22), brasa = entrambos(t.oro, t.fantasma, 0.28), m = Dioses.MATERIA;
-    /* Con qué color responde cada materia a la luz de delante y a la de detrás, si lleva mechones y cuánto brilla. */
+    const relampago = entrambos(t.oro, [255, 255, 255], 0.58), sombra = entrambos(t.tormenta, t.tinta, 0.24), brasa = entrambos(t.oro, t.fantasma, 0.28), m = Dioses.MATERIA;
+    /* Con qué color responde cada materia a la luz de delante y a la de detrás, si lleva mechones, si es metal/oscura y cuánto brilla. */
     const materias = [];
-    materias[m.piedra] = { propia: t.tinta, otra: sombra, viva: 1 };
-    materias[m.pelo] = { propia: t.tinta, otra: sombra, viva: 1, pelo: true };
-    materias[m.oro] = { propia: t.oro, otra: brasa, viva: 1.15, corona: true };
-    materias[m.pintura] = { propia: t.oro, otra: t.oro.map((n) => n * 0.85), viva: 1.25, corona: true };
-    materias[m.metal] = { propia: entrambos(t.tinta, t.tormenta, 0.38), otra: t.tormenta, viva: 1.05 };
-    materias[m.crin] = { propia: t.oro, otra: brasa, viva: 1.1, pelo: true, corona: true };
-    materias[m.noche] = { propia: entrambos(t.fantasma, t.tinta, 0.30).map((n) => n * 0.72), otra: t.fantasma, viva: 0.95 };
-    materias[m.marca] = { propia: t.tinta.map((n) => n * 0.42), otra: sombra, viva: 0.7 };
+    materias[m.piedra] = { propia: t.tinta, otra: sombra, viva: 1.02 };
+    materias[m.pelo] = { propia: t.tinta, otra: sombra, viva: 1.02, pelo: true };
+    materias[m.oro] = { propia: t.oro, otra: brasa, viva: 1.20, corona: true, metal: true };
+    materias[m.pintura] = { propia: t.oro, otra: t.oro.map((n) => n * 0.88), viva: 1.32, corona: true };
+    materias[m.metal] = { propia: entrambos(t.tinta, t.tormenta, 0.34), otra: t.tormenta, viva: 1.12, metal: true };
+    materias[m.crin] = { propia: t.oro, otra: brasa, viva: 1.14, pelo: true, corona: true };
+    materias[m.noche] = { propia: entrambos(t.fantasma, t.tinta, 0.34).map((n) => n * 0.78), otra: t.fantasma, viva: 1.06, oscura: true };
+    materias[m.marca] = { propia: t.tinta.map((n) => n * 0.36), otra: sombra, viva: 0.72 };
     return { ...t, relampago, sombra, brasa, materias };
   };
 
   // ---- vida: qué se mueve, y cuánto, en cada imagen ----
 
-  const COLUMNAS = 148, NEGRO = 0xff000000;
+  const COLUMNAS = 156, NEGRO = 0xff000000;
   /* La entrada, en segundos: tormenta, un rayo, otro que enciende la corona y forja al dios, el halo, el ojo, el nombre y a su sitio. */
   const ENTRADA = { nubes: 0.18, rayo: 0.5, corona: 0.95, halo: 1.4, nombre: 2.05, lineas: 2.4, viaje: 3.55, entrada: 3.95, llega: 4.25, fin: 4.45 };
 
@@ -782,11 +965,12 @@ const Arte = (() => {
         const R = r & 0xfc, G = g & 0xfc, B = b & 0xfc, visto = letraVista[i] && (letraVista[i] << 24 | R << 16 | G << 8 | B) >>> 0; // de 4 en 4: menos no se ve
         if (visto === pintada[i]) continue;
         pintada[i] = visto;
-        const forma = ((letraVista[i] || 32) - 32) * ancho, destino = floor(i / columnas) * alto * fila + (i % columnas) * ancho;
+        const forma = ((letraVista[i] || 32) - 32) * ancho, destino = floor(i / columnas) * alto * fila + (i % columnas) * ancho, scan = alto >= 6;
         for (let y = 0; y < alto; y++) {
+          const dim = scan && (y & 1) ? 244 : 256;
           for (let c = 0, de = y * linea + forma, a = destino + y * fila; c < ancho; c++, de++, a++) {
-            const t = tinta[de];
-            pixeles[a] = t > 8 ? NEGRO | (B * t >> 8) << 16 | (G * t >> 8) << 8 | (R * t >> 8) : NEGRO;
+            const t = (tinta[de] * dim) >> 8;
+            pixeles[a] = t > 6 ? NEGRO | (B * t >> 8) << 16 | (G * t >> 8) << 8 | (R * t >> 8) : NEGRO;
           }
         }
       }
@@ -955,7 +1139,7 @@ const Arte = (() => {
         if (forjado > 0 && queda > 0) e.rotulo = { dibujo: intro.nombre, c: columnas / 2, f: filas * 0.83, talla, forja: min(1, forjado), fuerza: queda, corrido: max(golpe, viaje * 1.5) };
         e.cinematica = { tipo: tipoIntro, t: intro.t, viaje, fin: ENTRADA.fin, corona: ENTRADA.corona };
       }
-      const deprisa = intro || hablando || hablaNivel > 0.02 || forja < 1 || halo < 1 || rayos.length || golpe > 0.03 || ola < 1 || crecen || cierre > -0.05 || abs(giro.v) + abs(cabeceo.v) > 0.01 || abs(miraX.v) + abs(miraY.v) > 0.05;
+      const deprisa = intro || hablando || hablaNivel > 0.02 || emocionFuerza > 0.02 || forja < 1 || halo < 1 || rayos.length || golpe > 0.03 || ola < 1 || crecen || cierre > -0.05 || abs(giro.v) + abs(cabeceo.v) > 0.01 || abs(miraX.v) + abs(miraY.v) > 0.05;
       calma = deprisa ? 0 : calma + dt;
       return e;
     };
@@ -993,8 +1177,9 @@ const Arte = (() => {
       antes = momento;
       if (dibujar(entre(pasa / 1000, 0.001, 0.1)) && !sosiego.matches) seguir();
     };
+    let dormido = false;
     const seguir = () => {
-      if (!reloj && !document.hidden) reloj = requestAnimationFrame(latido);
+      if (!reloj && !document.hidden && !dormido) reloj = requestAnimationFrame(latido);
     };
     document.addEventListener("visibilitychange", seguir);
     const tamano = new ResizeObserver(() => { // y en la misma imagen: así nunca se ve estirado
@@ -1010,6 +1195,17 @@ const Arte = (() => {
         const caja = marco.getBoundingClientRect(), lejos = max(320, min(innerWidth, innerHeight) * 0.6);
         Object.assign(mirada, { x: entre((px - caja.x - caja.width / 2) / lejos, -1, 1), y: entre((py - caja.y - caja.height / 2) / lejos, -1, 1), hasta: ahora + 4 });
         calma = 0;
+      },
+      /* Pausa o reanuda la animación (p.ej., al tapar la escena con el informe). */
+      dormir(si) {
+        dormido = Boolean(si);
+        if (dormido && reloj) {
+          if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(reloj);
+          reloj = 0;
+        } else if (!dormido) {
+          antes = performance.now();
+          seguir();
+        }
       },
       /* Quién mira y cómo (`dios`, `letras`, `tormenta`; `colores`, si ha cambiado el tema) y lo que cuenta el halo: `sectores` con su
          avance de 0 a 1 y `marcas` con su severidad. Lo que ya se veía no empieza de nuevo. */
@@ -1051,6 +1247,7 @@ const Arte = (() => {
           alPaso("fin");
           return;
         }
+        dormido = false;
         intro = { t: 0, prisa: 1, nombre, alPaso, espera, dichos: new Set() };
         [forja, halo, despierto, golpe, onda, rayos] = [0, 0, 0, 0, -9, []]; // todo empieza de cero, aunque ya se hubiera visto
         seguir();

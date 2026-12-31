@@ -53,7 +53,8 @@ class Gustos:
 
 VALEN = {"dios": (*DIOSES, AZAR), "colores": (SUYOS, *DIOSES), "letras": ("codigo", "griego", "binario"), "aspecto": ("ascii", "render"),
          "kratos": ("joven", "nordico"), "cinematica": ("tormenta", "eclipse", "forja", "grieta"),
-         "tormenta": ("calma", "normal", "desatada"), "volumen": range(101), "voz": ("nada", "reglas", "claude", "api", "ollama", "compat")}
+         "tormenta": ("calma", "normal", "desatada"), "volumen": range(101), "voz": ("nada", "reglas", "claude", "api", "gemini", "grok", "openai", "ollama", "compat")}
+ES_MODELO = re.compile(r"[A-Za-z0-9][\w./:-]*")  # acaba en una orden: que no pueda pasar por una opción
 CABEN = {"halo": 40, "lema": 90, "modelo": 80}  # letras
 _CLASES = {campo.name: type(campo.default) for campo in fields(Gustos)}
 
@@ -67,7 +68,7 @@ def _comprobar(campo: str, valor):
         valor = limpiar(valor, CABEN[campo] + 1)
         if len(valor) > CABEN[campo]:
             raise ValueError(f"Es demasiado largo: caben {CABEN[campo]} letras.")
-    if campo == "modelo" and valor and not re.fullmatch(r"[A-Za-z0-9][\w./:-]*", valor):  # acaba en una orden: que no pueda pasar por una opción
+    if campo == "modelo" and valor and not ES_MODELO.fullmatch(valor):
         raise ValueError("Ese no es el nombre de un modelo.")
     return valor
 

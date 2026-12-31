@@ -1,5 +1,5 @@
 "use strict";
-/* Renderizado 4K en 3D (WebGL) de los dioses: profundidad volumétrica, mirada real,
+/* Renderizado en 3D (WebGL) de los dioses: profundidad volumétrica, mirada real,
    parpadeo anatómico, articulación de boca/habla, iluminación normal-mapped, clima,
    halo, rayos de plasma y las 4 intros épicas. 100 % local y sin bibliotecas externas. */
 const Render = (() => {
@@ -17,7 +17,7 @@ const Render = (() => {
   const rgba = (c, a = 1) => `rgba(${entre(round(c[0]), 0, 255)}, ${entre(round(c[1]), 0, 255)}, ${entre(round(c[2]), 0, 255)}, ${entre(a, 0, 1).toFixed(3)})`;
   const mezclar = (a, b, k) => [mezcla(a[0], b[0], k), mezcla(a[1], b[1], k), mezcla(a[2], b[2], k)];
 
-  /* Calibración anatómica medida píxel a píxel sobre los 8 bustos 4K:
+  /* Calibración anatómica medida píxel a píxel sobre los 8 bustos:
      ojo/ojo2: [cx, cy, rx, ry, inclinación], boca: [cx, cy, semiAncho], head/nose/shoulders: volumen 3D. */
   const MODELOS = {
     zeus: {
@@ -82,7 +82,7 @@ const Render = (() => {
     a: ruido(i, 3), b: ruido(i, 7), c: ruido(i, 11), d: ruido(i, 17), e: ruido(i, 23),
   }));
 
-  // ---- caché local de retratos 4K y mapas de profundidad anatómica ----
+  // ---- caché local de retratos y mapas de profundidad anatómica ----
 
   const fuentes = new Map();
   const imagenes = new Map();
@@ -565,9 +565,9 @@ const Render = (() => {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     return {
-      lienzo,
+      caido: () => gl.isContextLost(),
       dibujar(clave, entrada, cfg, e, tinte, tam) {
-        const res = max(220, min(768, round(tam * 1.10)));
+        const res = max(220, min(entrada.img.naturalWidth, round(tam * 1.10))); // más grande que el retrato no se vería mejor
         if (lienzo.width !== res || lienzo.height !== res) {
           lienzo.width = lienzo.height = res;
         }
@@ -1468,12 +1468,13 @@ const Render = (() => {
   // ---- interfaz pública ----
 
   const crear = () => {
-    const motor3d = crearMotor3D();
+    let motor3d = crearMotor3D();
     const copia = document.createElement("canvas");
     return {
       pintar(lienzo, x, e, tinte, cw, ch, quieto, golpe) {
         const ancho = lienzo.width, alto = lienzo.height;
         if (!ancho || !alto) return;
+        if (motor3d?.caido()) motor3d = crearMotor3D(); // si la tarjeta gráfica se reinicia, lo suyo se pierde: otro nuevo
         const px = { cx: e.lugar.c * cw, cy: e.lugar.f * ch, radio: e.lugar.radio * ch };
         pintarCielo(x, ancho, alto, e, tinte, px);
         pintarIntroFondo(x, ancho, alto, e.cinematica, tinte, px, e.tiempo);

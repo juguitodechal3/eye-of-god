@@ -12,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 from ..alcance import dominio_registrable, es_ip
 from ..analisis.claves import contrasenas, tapar
 from ..analisis.comparar import Pagina, comun, palabras
-from ..analisis.firmas import clave_tonta, los_jwt, para_comprobar
+from ..analisis.firmas import auditar_jwt, clave_tonta, los_jwt, para_comprobar
 from ..analisis.galletas import Galleta, leer
 from ..analisis.parametros import con_hueco, es_estatica, es_peligrosa, forma
 from ..analisis.puntos import Punto
@@ -74,7 +74,19 @@ def adivinar(ctx: Contexto, firmados: dict[str, tuple[str, str]]) -> int:
         if hallada := clave_tonta(valor, _propias(urlsplit(url).hostname or "")):
             adivinadas += 1
             ctx.hallazgo(_firma(url, nombre, valor, *hallada))
+        for codigo, titulo, severidad, evidencia in auditar_jwt(valor):
+            ctx.hallazgo(_hallazgo_jwt(url, nombre, valor, codigo, titulo, severidad, evidencia))
     return adivinadas
+
+
+def _hallazgo_jwt(url: str, nombre: str, valor: str, codigo: str, titulo: str, severidad: str, evidencia: str) -> Hallazgo:
+    return Hallazgo(
+        codigo, titulo, severidad, "confirmada", base_de(url), url=url, parametro=nombre or enmascarar(valor),
+        reproducir=orden_curl(url),
+        descripcion="El JWT presenta una debilidad detectable de forma pasiva sin alterar ni reenviar la credencial.",
+        evidencia=limpiar(f"{evidencia}: {enmascarar(valor)}", 300),
+        remedio="Usa algoritmos robustos, evita referencias externas jku/x5u o rutas en kid, no guardes secretos en el payload y fija exp.",
+        referencias=["https://portswigger.net/web-security/jwt"])
 
 
 def cookie_sin_proteger(ctx: Contexto, base: str, url: str, g: Galleta) -> None:

@@ -52,6 +52,38 @@ def clave_tonta(valor: str, propias: Iterable[str] = ()) -> tuple[str, str] | No
     return None
 
 
+_SENSIBLES_JWT = {"password", "passwd", "pass", "pwd", "secret", "api_key", "apikey", "private_key", "token_secret", "contrasena", "contraseña", "clave"}
+_SESION_JWT = {"sub", "user", "username", "email", "role", "admin", "uid"}
+
+
+def auditar_jwt(valor: str) -> list[tuple[str, str, str, str]]:
+    """Revisión pasiva de un JWT: devuelve (codigo, titulo, severidad, evidencia) sin mostrar valores sensibles."""
+    valor = unquote(valor.strip('"')).removeprefix("Bearer ")
+    if not JWT.fullmatch(valor):
+        return []
+    cab_b64, dat_b64, _ = valor.split(".")
+    try:
+        cab = json.loads(de_base64(cab_b64))
+        dat = json.loads(de_base64(dat_b64))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return []
+    if not isinstance(cab, dict) or not isinstance(dat, dict):
+        return []
+    hallazgos: list[tuple[str, str, str, str]] = []
+    if externas := [k for k in ("jku", "x5u") if k in cab and cab[k]]:
+        hallazgos.append(("jwt-cabecera-externa", "JWT con referencia externa de clave", "alta", f"cabecera incluye {', '.join(externas)}"))
+    kid = cab.get("kid")
+    if isinstance(kid, str) and (".." in kid or kid.startswith("/") or any(c in kid for c in ("\\", "'", '"', ";", "`", "\x00"))):
+        hallazgos.append(("jwt-kid-manipulable", "JWT con identificador de clave manipulable (kid)", "media", f"parámetro kid con caracteres peligrosos ({len(kid)} caracteres)"))
+    sensibles = [str(k) for k, v in dat.items() if str(k).lower() in _SENSIBLES_JWT and isinstance(v, (str, int, float)) and str(v)]
+    if sensibles:
+        hallazgos.append(("jwt-secreto-expuesto", "JWT con datos sensibles en claro", "alta", f"incluye en el payload los campos {', '.join(sensibles[:4])} (sin cifrar)"))
+    alg = str(cab.get("alg", "")).lower()
+    if alg != "none" and "exp" not in dat and (_SESION_JWT & {str(k).lower() for k in dat}):
+        hallazgos.append(("jwt-sin-caducidad", "JWT de sesión sin fecha de caducidad (exp)", "baja", "identifica usuario o rol pero no declara exp"))
+    return hallazgos
+
+
 def para_comprobar(formato: str, clave: str) -> str:
     """La orden que firma otra vez con esa clave: si sale lo mismo que puso el servidor, la clave es esa."""
     a_mano = f"printf %s {SIN_FIRMA} | openssl dgst"

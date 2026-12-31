@@ -9,18 +9,22 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from .. import externas, plantillas
+from ..analisis import de_nuclei
 from ..modelo import SEVERIDADES, Hallazgo, cuenta, limpiar, numero, para_pegar
 from ..motor import Contexto, Omitida
 from ..pasarela import Pasarela
 from ..plantillas import Plantilla
+from ..red import Respuesta
+from ..ritmo import Cancelado
 from . import llamadas
-from .comun import base_de, webs_principales
+from .comun import base_de, guardar_secreto, webs_principales
+from .contenido import Muestra, referencia_de
 
 SEVERIDAD = {"critical": "critica", "high": "alta", "medium": "media", "low": "baja"}
 HORAS = {"normal": 2, "profundo": 8}
@@ -30,6 +34,7 @@ GENERICAS = {"microsoft", "server", "http", "https", "httpd", "web", "open", "so
              "network", "detect", "panel", "tech", "login", "simple", "made", "cms", "file", "database"}
 ALIAS = {"Spring Boot": ("springboot", "spring"), "ASP.NET": ("aspnet", "asp", "iis"), "Next.js": ("nextjs",), "F5 BIG-IP": ("bigip", "f5"), "Java Servlet": ("tomcat", "java"),
          "Amazon S3": ("s3", "bucket"), "HttpFileServer": ("rejetto", "hfs"), "Microsoft Windows Active Directory LDAP": ("ldap",)}
+EXTREMO = 100_000  # bytes del principio y del final con los que se comparan dos páginas
 OAST = ("oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me")  # los que usa nuclei para fallos a ciegas
 
 
@@ -77,6 +82,7 @@ def ejecutar(ctx: Contexto) -> str:
             freno /= 2
     if fallos and len(fallos) == len(tandas):
         raise RuntimeError(f"nuclei terminó con error: {fallos[0]}")
+    _sumar_programas(ctx)
     if cuentas["errors"] * 5 > cuentas["requests"]:
         ctx.nota(f"nuclei no obtuvo respuesta en {cuentas['errors']} de {cuentas['requests']} peticiones: quizá algo lo bloqueó, y sus resultados están incompletos.")
     equipos = len({host for host, _ in servicios})
@@ -93,15 +99,17 @@ class _Resultado:
 
 
 def _pasar(ctx: Contexto, tanda: Tanda, ayuda: str, freno: float, segundos: float) -> _Resultado:
-    r, ultimo = _Resultado(), {}
+    r, ultimo, por_ver = _Resultado(), {}, []
 
     def resultado(linea: str) -> None:
-        r.encontrados += _anotar(ctx, linea, tanda.propias)
+        r.encontrados += _anotar(ctx, linea, tanda.propias, por_ver)
 
     cifrados = {(w["ip"], w["puerto"]) for w in ctx.estado.webs.values() if w.get("esquema") == "https" and w.get("ip")}
     with tempfile.TemporaryDirectory() as carpeta, Pasarela(ctx.cliente, OAST if ctx.opciones.oast else (), cifrados=cifrados, solo_privadas=tanda.toca) as pasarela:
         orden = _orden(ctx, tanda, pasarela, ayuda, freno, Path(carpeta))
         salida = ctx.externa(orden, max(1, segundos), resultado, lambda linea: ultimo.update(_avance(ctx, tanda.titulo, linea)))
+    if not tanda.toca:
+        _descartar_de_pega(ctx, por_ver)
     if pasarela.rechazos:
         ctx.registro.info("nuclei no pudo ir a: %s", ", ".join(sorted(pasarela.rechazos)[:50]))
     r.cuentas.update({k: ultimo.get(k, 0) for k in ("requests", "errors")})
@@ -266,7 +274,8 @@ def _ya_demostrado(ctx: Contexto, lugar: str, severidad: str) -> bool:
         for h in ctx.estado.hallazgos.values())
 
 
-def _anotar(ctx: Contexto, linea: str, propias: Mapping[str, tuple[str, Hallazgo]] = MappingProxyType({})) -> bool:
+def _anotar(ctx: Contexto, linea: str, propias: Mapping[str, tuple[str, Hallazgo]] = MappingProxyType({}), por_ver: list[_PorVer] | None = None) -> bool:
+    """Lo que puede ser una falsa alarma se deja en `por_ver`."""
     try:
         r = json.loads(linea)
         info, plantilla, lugar = r["info"], str(r["template-id"]), str(r.get("matched-at") or r.get("host") or "")
@@ -278,15 +287,87 @@ def _anotar(ctx: Contexto, linea: str, propias: Mapping[str, tuple[str, Hallazgo
     activo, severidad = _permitido(ctx, lugar), SEVERIDAD.get(info.get("severity", ""), "info")
     if not activo or _ya_demostrado(ctx, lugar, severidad):
         return False
-    extraido = ", ".join(map(str, r.get("extracted-results") or []))
+    dice = de_nuclei.explicar(r, severidad)
     referencias = info.get("reference") or []
     hallazgo = Hallazgo(
         f"nuclei:{plantilla}", limpiar(info.get("name", plantilla), 140), severidad, "probable", activo,
-        url=lugar if lugar.startswith("http") else "", parametro=str(r.get("matcher-name") or ""), descripcion=limpiar(info.get("description", ""), 600),
-        evidencia=limpiar(f"plantilla {plantilla}" + (f"; {extraido}" if extraido else ""), 400), reproducir=limpiar(r.get("curl-command", ""), 1500) or para_pegar(["nuclei", "-id", plantilla, "-u", lugar]),
-        remedio=limpiar(info.get("remediation", ""), 400), referencias=[str(x) for x in ([referencias] if isinstance(referencias, str) else referencias)][:6], origen="nuclei")
-    # Si la portada redirige, una misma plantilla lee el mismo dato en las dos páginas.
-    if severidad == "info" and extraido and any((h.tipo, h.activo, h.evidencia) == (hallazgo.tipo, activo, hallazgo.evidencia) for h in ctx.estado.hallazgos.values()):
+        url=lugar if lugar.startswith("http") else "", parametro=str(r.get("matcher-name") or ""), descripcion=dice.descripcion, evidencia=dice.evidencia,
+        reproducir=limpiar(r.get("curl-command", ""), 1500) or para_pegar(["nuclei", "-id", plantilla, "-u", lugar]),
+        remedio=dice.remedio, referencias=[str(x) for x in ([referencias] if isinstance(referencias, str) else referencias)][:6], origen="nuclei")
+    visto = _apuntar_programa(ctx, activo, r)
+    if por_ver is not None:
+        por_ver.append(_PorVer(hallazgo.id, activo, lugar, _lo_que_vio(r, lugar), visto))
+    # Si la portada redirige, una misma plantilla lee el mismo dato en las dos páginas. Dos claves distintas pueden parecer iguales una vez tapadas.
+    if severidad == "info" and dice.leido and not dice.claves and not dice.leido.endswith("…") and any((h.tipo, h.activo) == (hallazgo.tipo, activo) and f"leyó: {dice.leido};" in f"{h.evidencia};" for h in ctx.estado.hallazgos.values()):
         return False
+    for clave in dice.claves:
+        guardar_secreto(ctx, f"lo que leyó nuclei con {plantilla}", lugar, clave)
     ctx.hallazgo(hallazgo)
     return True
+
+
+@dataclass(frozen=True)
+class _PorVer:
+    hallazgo: str
+    activo: str
+    url: str
+    respuesta: Respuesta | None  # ninguna, si no hay por qué dudar
+    programa: str
+
+
+def _apuntar_programa(ctx: Contexto, activo: str, r: dict) -> str:
+    """Aparte hasta que acabe la fase: si cambiara lo que se sabe del sitio, al reanudar se repartirían las plantillas de otra manera y se perderían algunas."""
+    visto, w = de_nuclei.programa(r), ctx.estado.webs.get(activo)
+    if not visto or w is None:
+        return ""
+    reconocidos = w.setdefault("reconocidos", {})
+    reconocidos[visto[0]] = visto[1] or reconocidos.get(visto[0], "")
+    return visto[0]
+
+
+def _sumar_programas(ctx: Contexto) -> None:
+    for w in ctx.estado.webs.values():
+        tecnologias = w.setdefault("tecnologias", {})
+        for nombre, version in w.pop("reconocidos", {}).items():
+            # «Tomcat» es «Apache Tomcat», pero «Apache OFBiz» no es «Apache»
+            conocido = next((t for t in tecnologias if f" {t.lower()}".endswith(f" {nombre.lower()}")), nombre)
+            tecnologias[conocido] = tecnologias.get(conocido) or version
+
+
+def _descartar_de_pega(ctx: Contexto, por_ver: list[_PorVer]) -> None:
+    """Hay sitios que contestan la misma página a cualquier dirección, y si lleva las palabras que busca la plantilla, acierta sin querer."""
+    referencias: dict[str, list[Muestra]] = {}
+    dudosos, buenos = set(), set()
+    for v in por_ver:
+        if v.respuesta and v.activo not in referencias:
+            referencia = referencia_de(ctx, v.activo)
+            referencias[v.activo] = [replace(m, respuesta=_comparable(m.respuesta)) for m in referencia.muestras] if referencia else []
+        partes = urlsplit(v.url)
+        ruta = partes.path + (f"?{partes.query}" if partes.query else "")
+        igual = v.respuesta is not None and any(m.igual(v.respuesta, ruta) for m in referencias[v.activo])
+        (dudosos if igual else buenos).update({v.hallazgo, (v.activo, v.programa)})
+        if ctx.cancelado.is_set():
+            raise Cancelado
+    for v in por_ver:
+        if (v.activo, v.programa) in dudosos - buenos:
+            ctx.estado.webs.get(v.activo, {}).get("reconocidos", {}).pop(v.programa, None)
+        h = ctx.estado.hallazgos.get(v.hallazgo)
+        if h and v.hallazgo in dudosos - buenos and h.confianza != "revisar":
+            h.confianza = "revisar"
+            h.descripcion = f"Puede ser una falsa alarma: el sitio contesta lo mismo a una dirección inventada. {h.descripcion}"
+
+
+def _lo_que_vio(r: dict, lugar: str) -> Respuesta | None:
+    """La respuesta que recibió nuclei: volver a pedirla daría otra si la plantilla mandaba alguna cabecera. Si el servidor llamó fuera, da igual lo que contestase."""
+    if r.get("interaction") or not str(r.get("request") or "").startswith("GET ") or not lugar.startswith("http") or urlsplit(lugar).path in ("", "/"):
+        return None
+    cabecera, _, cuerpo = str(r.get("response") or "").partition("\r\n\r\n")
+    estado = re.match(r"HTTP/[\d.]+ (\d{3})\b", cabecera)
+    destino = re.search(r"(?im)^location:[ \t]*(\S{1,2000})", cabecera)
+    return _comparable(Respuesta("GET", lugar, int(estado[1]), [("location", destino[1])] if destino else [], cuerpo.encode("utf-8", "replace"))) if estado else None
+
+
+def _comparable(r: Respuesta) -> Respuesta:
+    """Sin acentos, que nuclei estropea si la página no es UTF-8, y sin el medio de las que son enormes."""
+    texto = r.texto.encode("ascii", "ignore")
+    return Respuesta(r.metodo, r.url, r.estado, [("location", r.cabecera("location"))], texto if len(texto) <= 2 * EXTREMO else texto[:EXTREMO] + texto[-EXTREMO:])

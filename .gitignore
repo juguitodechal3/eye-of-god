@@ -6,6 +6,11 @@ __pycache__/
 # Resultados de escaneos y datos locales
 resultados/
 gustos.json
-htb-*.txt
+claves-ia.json
+*.txt
+!alcance.ejemplo.txt
+!ojodedios/datos/*.txt
+!ojodedios/firmas/*.txt
+*.log
 *.tmp
 .env

@@ -51,6 +51,40 @@ class Cosecha:
     pendientes: int = 0
 
 
+_BINARIOS = (
+    "image/",
+    "video/",
+    "audio/",
+    "font/",
+    "application/pdf",
+    "application/zip",
+    "application/gzip",
+    "application/x-gzip",
+    "application/octet-stream",
+    "application/wasm",
+)
+_TEXTO_LOCK = __import__("threading").Lock()
+_TEXTO_CACHE: dict[bytes, tuple[frozenset[str], tuple[str, ...]]] = {}
+_JS_CACHE: dict[bytes, tuple[tuple[str, ...], bool]] = {}
+
+
+def _es_binario(tipo: str) -> bool:
+    return tipo.startswith(_BINARIOS) and not tipo.startswith("image/svg")
+
+
+def _huella(cuerpo: bytes) -> bytes:
+    return __import__("hashlib").sha256(cuerpo).digest()
+
+
+def _semillas_para(ctx: Contexto, base: str) -> list[str]:
+    elegidas: list[str] = []
+    for s in ctx.opciones.semillas:
+        url = f"{base.rstrip('/')}{s}" if s.startswith("/") else s
+        if base_de(url) == base and ctx.alcance.permite_url(url):
+            elegidas.append(url)
+    return elegidas
+
+
 def ejecutar(ctx: Contexto) -> str:
     hechas: set[str] = set()
     paginas = 0
@@ -58,7 +92,7 @@ def ejecutar(ctx: Contexto) -> str:
         bases = [b for b in webs_principales(ctx) if b not in hechas]
         hechas.update(bases)
         nuevos: list[str] = []
-        for base, cosecha in ctx.paralelo(lambda b: rastrear(ctx, b), bases, titulo="sitios recorridos"):
+        for base, cosecha in ctx.paralelo(lambda b: rastrear(ctx, b, _semillas_para(ctx, b), origen="esquema"), bases, titulo="sitios recorridos"):
             paginas += cosecha.visitadas
             nuevos += incorporar(ctx, base, cosecha)
         if not nuevos:
@@ -138,12 +172,26 @@ def rastrear(ctx: Contexto, base: str, semillas: Iterable[str] = (), solo_enlace
             cosecha.enlazadas.add(url)
         if base_de(r.url) == base and ("json" in r.tipo or r.cabecera("access-control-allow-origin")):
             cosecha.datos.append(r.url)
+        if _es_binario(r.tipo):
+            continue
         texto = r.texto
         if r.estado == 200 and re.search(r"json|csv", r.tipo) and base_de(r.url) == base and ((p := mirar(texto)).con_claves or p.de_varios):
             cosecha.personales.append((r.url, p))
         cosecha.nombres |= nombres_en_texto(texto, zonas)
-        cosecha.cubos |= cubos(texto)
-        cosecha.secretos += [(r.url, s) for s in secretos(texto)]
+        huella = _huella(r.cuerpo)
+        with _TEXTO_LOCK:
+            en_cache = _TEXTO_CACHE.get(huella)
+        if en_cache is None:
+            hallados = (cubos(texto), tuple(secretos(texto)))
+            with _TEXTO_LOCK:
+                if len(_TEXTO_CACHE) >= 512:
+                    _TEXTO_CACHE.clear()
+                _TEXTO_CACHE[huella] = hallados
+        else:
+            hallados = en_cache
+        cubos_vistos, secretos_vistos = hallados
+        cosecha.cubos |= cubos_vistos
+        cosecha.secretos += [(r.url, s) for s in secretos_vistos]
         if r.es_html:
             pagina = leer_pagina(texto, r.url)
             if pagina.codigo and base_de(r.url) == base:
@@ -161,9 +209,18 @@ def rastrear(ctx: Contexto, base: str, semillas: Iterable[str] = (), solo_enlace
             _desde_codigo(pagina.en_linea, base, r.url, anotar)
         elif es_js or "javascript" in r.tipo:
             _desde_codigo(texto, base, r.url, anotar)
-            cosecha.paquetes |= dict.fromkeys(de_texto(texto), r.url)
+            with _TEXTO_LOCK:
+                en_js = _JS_CACHE.get(huella)
+            if en_js is None:
+                en_js = (tuple(de_texto(texto)), ofuscado(texto))
+                with _TEXTO_LOCK:
+                    if len(_JS_CACHE) >= 512:
+                        _JS_CACHE.clear()
+                    _JS_CACHE[huella] = en_js
+            paquetes, es_ofuscado = en_js
+            cosecha.paquetes |= dict.fromkeys(paquetes, r.url)
             _mapa(ctx, texto, r.url, cosecha)
-            if ofuscado(texto):
+            if es_ofuscado:
                 cosecha.ilegibles.append(r.url)
     cosecha.pendientes = len(cola)
     return cosecha

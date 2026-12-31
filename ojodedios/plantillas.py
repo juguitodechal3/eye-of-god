@@ -24,6 +24,9 @@ REPETIDAS = {"http-missing-security-headers", "missing-cookie-samesite-strict", 
              "untrusted-root-certificate", "deprecated-tls", "tls-version", "ssl-dns-names", "ssl-issuer", "wildcard-tls", "tech-detect", "favicon-detect",
              "waf-detect", "global-waf-detect", "nginx-version", "apache-detect", "php-detect", "openssh-detect", "robots-txt", "robots-txt-endpoint", "options-method", "form-detection",
              "nginx-eol", "apache-httpd-eol", "php-eol"}
+# Lo que dicen no sirve para saber si algo está mal: adornos, costumbres y avisos legales.
+SIN_INTERES = {"addeventlistener-detect", "crypto-address-detect", "old-copyright", "google-floc-disabled", "dnt-policy-detect", "gpc-json", "x-recruiting-header", "deprecated-feature-policy",
+               "onion-website-supported", "trust-center-detect", "torrent-website-detect", "discord-invite-detect", "keybase-domain-owwnership-verification", "nostr-json-exposure"}
 MODULOS = {"net", "bytes", "smb", "ldap", "mysql", "mssql", "postgres", "oracle", "rdp", "vnc", "rsync", "smtp"}  # comprobado que usan el proxy; «ssh» y «redis», no
 
 _METODOS = r"(?:PUT|DELETE|PATCH|MOVE|COPY|MKCOL|PROPPATCH)"
@@ -92,7 +95,7 @@ def _etiquetas(informacion: str) -> frozenset[str]:
 
 
 def _se_puede_vigilar(ident: str, informacion: str, cuerpo: str, vetadas: tuple[str, ...]) -> bool:
-    return (bool(ident) and ident not in REPETIDAS and not _etiquetas(informacion) & set(vetadas) and "self-contained: true" not in cuerpo
+    return (bool(ident) and ident not in REPETIDAS | SIN_INTERES and not _etiquetas(informacion) & set(vetadas) and "self-contained: true" not in cuerpo
             and not set(re.findall(r"""require\(["']nuclei/(\w+)["']\)""", cuerpo)) - MODULOS)
 
 

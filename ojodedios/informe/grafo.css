@@ -1,0 +1,46 @@
+
+/* ---- El grafo. Los colores, los tipos y las piezas comunes salen de tema.css, que va delante. ---- */
+body { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; height: 100vh; overflow: hidden; }
+main { min-height: 0; background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--tormenta) 16%, var(--fondo)), var(--fondo) 75%); }
+#lienzo { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#lienzo:active { cursor: grabbing; }
+aside { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; overflow-y: auto; background: var(--papel); }
+aside h1 { font-size: var(--grande-3); }
+aside label { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+.botones { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.botones [aria-pressed="true"] { background: var(--oro); color: var(--fondo); }
+#detalle { padding-left: 1rem; border-left: 4px solid var(--iris); }
+#detalle h2 { font: 700 var(--normal)/1.5 var(--texto); overflow-wrap: anywhere; } /* un nombre se lee letra a letra */
+#detalle p { margin: 0.25rem 0 0; color: var(--suave); font-size: var(--chico); overflow-wrap: anywhere; }
+#detalle ul, #leyenda { display: grid; gap: 0.25rem; margin: 0.5rem 0 0; padding: 0; list-style: none; font-size: var(--chico); }
+#detalle button { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.25rem 0.5rem; background: none; font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+#detalle button:hover { background: var(--linea); color: var(--tinta); box-shadow: none; }
+#leyenda { margin: 0; color: var(--suave); }
+#leyenda li { display: flex; align-items: center; gap: 0.5rem; }
+.muestra { flex: none; width: 1.25rem; height: 1.25rem; }
+
+/* Cada cosa tiene su forma, y los fallos el color de su severidad. */
+.nodo { cursor: pointer; }
+.nodo.oculta { display: none; }
+.figura { fill: var(--tinta); }
+.programa .figura { fill: var(--oro); }
+.host .figura { fill: var(--tormenta); }
+:is(.ip, .puerto) .figura { fill: var(--iris); }
+.web .figura { fill: var(--fondo); stroke: var(--tinta); stroke-width: 3; }
+.hallazgo .figura { fill: var(--marca, var(--info)); }
+.nodo text { fill: var(--tinta); font: 12px var(--texto); text-anchor: middle; } /* grafo.js mide los nombres con este cuerpo */
+.radios, .ramas, .cruces, .senaladas { fill: none; stroke: var(--linea); stroke-width: 1.5; }
+.cruces { stroke-opacity: 0.4; }
+.senaladas { stroke: var(--oro); stroke-width: 3; }
+.elegido .figura { stroke: var(--oro); stroke-width: 4; }
+.apagado .nodo:not(.coincide, .elegido) :is(.figura, text) { fill-opacity: 0.2; stroke-opacity: 0.2; }
+.con-ruta .en-ruta :is(.figura, text) { fill-opacity: 1; stroke-opacity: 1; }
+
+/* De lejos no se leería casi ningún nombre: quedan los puntos, y lo que importa se agranda para que se siga viendo. */
+.de-lejos .nodo text { display: none; }
+.de-lejos :is(.programa, .elegido) text, .de-lejos.con-ruta .en-ruta text { display: inline; font-size: calc(12px * var(--bulto)); }
+.de-lejos :is(.critica, .alta, .elegido, .coincide) .figura { transform: scale(var(--bulto)); }
+
+@media (max-width: 700px) {
+  body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 45vh; }
+}

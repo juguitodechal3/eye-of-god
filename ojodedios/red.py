@@ -138,14 +138,34 @@ class _Conexion(http.client.HTTPConnection):
     def _abrir_tunel(self) -> None:
         destino = f"{self.tunel}:{self.port}"
         self.sock.sendall(f"CONNECT {destino} HTTP/1.1\r\nHost: {destino}\r\n\r\n".encode())
-        respuesta = b""
+        respuesta = bytearray()
         while not respuesta.endswith(b"\r\n\r\n") and len(respuesta) < 16_384:
-            byte = self.sock.recv(1)
-            if not byte:
+            quedan = 16_384 - len(respuesta)
+            try:
+                trozo = self.sock.recv(min(4096, quedan), socket.MSG_PEEK)
+            except (AttributeError, OSError, TypeError):
+                byte = self.sock.recv(1)
+                if not byte:
+                    break
+                respuesta.extend(byte)
+                continue
+            if not trozo:
                 break
-            respuesta += byte
+            cola = bytes(respuesta[-3:])
+            buscar = cola + trozo
+            fin = buscar.find(b"\r\n\r\n")
+            por_leer = len(trozo) if fin < 0 else fin + 4 - len(cola)
+            leido = bytearray()
+            while len(leido) < por_leer:
+                pedazo = self.sock.recv(por_leer - len(leido))
+                if not pedazo:
+                    break
+                leido.extend(pedazo)
+            respuesta.extend(leido)
+            if len(leido) < por_leer or fin >= 0:
+                break
         if not re.match(rb"HTTP/1\.[01] 2\d\d", respuesta):
-            raise http.client.HTTPException(f"el proxy rechazó el túnel: {respuesta[:60]!r}")
+            raise http.client.HTTPException(f"el proxy rechazó el túnel: {bytes(respuesta[:60])!r}")
 
 
 def _contexto_permisivo() -> ssl.SSLContext:
@@ -285,7 +305,9 @@ class Cliente:
         host = normalizar_host(partes.hostname)
         puerto = partes.port or (443 if partes.scheme == "https" else 80)
         clave = (partes.scheme, host, puerto)
-        if self._fallos.get(clave, 0) >= MAX_FALLOS:
+        with self._cerrojo:
+            caido = self._fallos.get(clave, 0) >= MAX_FALLOS
+        if caido:
             raise HostCaido(f"{host}:{puerto}")
         ips = self.direcciones(host, puerto)
         self.ritmo.esperar(self.servidor(host))
@@ -379,16 +401,16 @@ class Cliente:
 
     def _leer(self, bruta: http.client.HTTPResponse, limite: int) -> tuple[bytes, bool]:
         """Lee hasta el límite, el plazo o un corte. Devuelve (datos, si llegó al final)."""
-        final, datos = time.monotonic() + self.plazo, b""
+        final, datos = time.monotonic() + self.plazo, bytearray()  # con `bytes`, cada trozo copiaría de nuevo todo lo anterior
         try:
             while len(datos) <= limite and time.monotonic() < final:
                 trozo = bruta.read1(min(65_536, limite + 1 - len(datos)))
                 if not trozo:
-                    return datos, True
+                    return bytes(datos), True
                 datos += trozo
         except (OSError, http.client.HTTPException):
             pass  # lo recibido hasta aquí ya es una respuesta útil
-        return datos, False
+        return bytes(datos), False
 
     # ---- conexiones --------------------------------------------------------
 

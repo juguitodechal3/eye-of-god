@@ -91,6 +91,9 @@ def _texto(datos: dict, campo: str) -> str:
 
 def _opciones(datos: dict, modo: str, permiso: str) -> Opciones:
     ritmo = _texto(datos, "ritmo")
+    semillas = datos.get("semillas", [])
+    if not isinstance(semillas, list) or len(semillas) > 500 or not all(isinstance(s, str) and len(s) <= LARGO for s in semillas):
+        raise ErrorPedido("semillas", "Esa lista de rutas no se entiende.")
     try:
         opciones = Opciones(modo=modo, ritmo=leer_ritmo(ritmo) if ritmo else RITMOS.get(permiso, RITMO))
     except ValueError as e:
@@ -104,6 +107,7 @@ def _opciones(datos: dict, modo: str, permiso: str) -> Opciones:
     opciones.formularios, opciones.tocar = datos.get("formularios") is True, datos.get("tocar") is True
     if opciones.tocar and permiso not in SE_PUEDE_TOCAR:
         raise ErrorPedido("tocar", "Probar a cambiar cosas solo se puede en un laboratorio o en algo tuyo.")
+    opciones.semillas = [limpio for s in semillas if (limpio := limpiar(s.strip(), LARGO)).startswith(("http://", "https://", "/"))]
     return opciones
 
 

@@ -118,13 +118,39 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
 
   // ---- escaneo nuevo ----
 
+  let semillas = [];
   const pedido = de("pedido"), objetivo = de("objetivo"), explica = de("explica"), consejo = [...explica.children];
   const elegido = (campo) => pedido.elements[campo].value;
   const conSubdominios = () => !de("parte").hidden && elegido("subdominios") === "si";
   const marcada = (casilla) => pedido.elements[casilla].checked && !pedido.elements[casilla].disabled;
+  const sinSemillas = () => {
+    semillas = [];
+    de("semillas-fichero").value = "";
+    escribir(de("semillas-info"), "");
+  };
   const leer = () => ({
-    ...Object.fromEntries(new FormData(pedido)), subdominios: conSubdominios(), puertos: marcada("puertos"), formularios: marcada("formularios"), tocar: marcada("tocar"),
+    ...Object.fromEntries(new FormData(pedido)), subdominios: conSubdominios(), puertos: marcada("puertos"), formularios: marcada("formularios"), tocar: marcada("tocar"), semillas,
     cuentas: marcada("entrar") ? [...de("lista-cuentas").children].map((fila) => Object.fromEntries([...fila.querySelectorAll("input")].map((campo) => [campo.dataset.que, campo.value]))) : [],
+  });
+
+  de("semillas-fichero").addEventListener("change", async ({ target }) => {
+    perdonar("semillas");
+    const archivo = target.files?.[0];
+    if (!archivo) return sinSemillas();
+    if (archivo.size > 900 * 1024) {
+      semillas = [];
+      escribir(de("semillas-info"), "");
+      return fallar({ campo: "semillas", message: "El fichero es demasiado grande (máximo 900 KB)." });
+    }
+    try {
+      const { tipo, total, semillas: rutas } = await pedir("importar", { contenido: await archivo.text() });
+      semillas = rutas;
+      escribir(de("semillas-info"), `${rutas.length} de ${total} rutas listas (${tipo}).`);
+    } catch (error) {
+      semillas = [];
+      escribir(de("semillas-info"), "");
+      fallar({ campo: "semillas", message: error.message });
+    }
   });
 
   const fallar = (error) => {
@@ -183,6 +209,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
       casilla.checked = !pasivo && (libre ? si : cual === "puertos");
     }
     de("cuentas").hidden = !marcada("entrar");
+    de("semillas-fichero").disabled = pasivo;
   };
   /* Una cuenta para entrar: con su clave, o con la cookie de una sesión que ya se tenga abierta. */
   const CUENTA = [["sitio", "Página donde se entra", "https://acme.com/entrar"], ["usuario", "Usuario", ""], ["clave", "Contraseña", ""], ["pegado", "O la cookie de tu sesión", "sesion=8f3a…"]];
@@ -250,10 +277,11 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
       perdonar("detalle");
     }
   });
+  /* Sin permiso, ese perfil no lo toca: por qué puedes mirarlo solo lo sabes tú. Sin ritmo, el de serie de cada permiso. */
   const PERFILES = {
-    rapido:      { permiso: "mio",         modo: "normal",   puertos: false, formularios: false, tocar: false, ritmo: "15" },
+    rapido:      { permiso: "",            modo: "normal",   puertos: false, formularios: false, tocar: false, ritmo: "" },
     recompensas: { permiso: "recompensas", modo: "normal",   puertos: true,  formularios: false, tocar: false, ritmo: "5" },
-    laboratorio: { permiso: "laboratorio", modo: "normal",   puertos: true,  formularios: true,  tocar: true,  ritmo: "20" },
+    laboratorio: { permiso: "laboratorio", modo: "normal",   puertos: true,  formularios: true,  tocar: true,  ritmo: "" },
     auditoria:   { permiso: "encargo",     modo: "profundo", puertos: true,  formularios: true,  tocar: false, ritmo: "8" },
   };
   de("perfiles").addEventListener("click", ({ target }) => {
@@ -285,6 +313,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     try {
       const { id } = await pedir("escanear", { ...leer(), cola: true });
       sinCuentas(); // las claves no se quedan ni aquí
+      sinSemillas();
       if (id) empezar({ id }); else { ir("vivo"); latir(); }
     } catch (error) {
       ojo.sobresalto(0.5);
@@ -546,10 +575,41 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
 
   // ---- la charla con el dios ----
 
-  const FUERA = ["claude", "api", "compat"]; // las que se llevan algo a otro sitio
+  const FUERA = ["claude", "api", "gemini", "grok", "openai", "compat"]; // las que se llevan algo a otro sitio
   let abierto = {}, conCharla = false, voces = null; // el informe que se ve ({ id, informe, programa }), si el dios está a su lado y quién puede pensar por él
+  const botonVoz = de("voz-leer"), conVoz = "speechSynthesis" in window;
+  let leyendo = false, ultimoDicho = "", yaLeido = "";
+  const callarVoz = () => {
+    if (conVoz) speechSynthesis.cancel();
+  };
+  const decirEnVoz = (texto) => {
+    if (!conVoz || !leyendo || gustos.silencio || !texto) return;
+    const limpio = texto.replace(/```[\s\S]*?```/g, " código omitido ").replace(/[*`#]/g, "").trim();
+    if (!limpio) return;
+    yaLeido = texto;
+    callarVoz();
+    const u = new SpeechSynthesisUtterance(limpio);
+    u.lang = "es-ES";
+    speechSynthesis.speak(u);
+  };
+  const actualizarVoz = () => {
+    botonVoz.hidden = !conVoz || gustos.silencio;
+    botonVoz.setAttribute("aria-pressed", leyendo);
+    escribir(botonVoz, leyendo ? "Dejar de leer" : "Leer en voz alta");
+    if (!leyendo || gustos.silencio) callarVoz();
+  };
+  actualizarVoz();
+  botonVoz.addEventListener("click", () => {
+    leyendo = !leyendo;
+    actualizarVoz();
+    if (leyendo && ultimoDicho && yaLeido !== ultimoDicho) decirEnVoz(ultimoDicho);
+  });
+  de("callar").addEventListener("click", callarVoz);
+
   const charla = Charla.montar({ de, crear, escribir, pedir, averia, alHablar(piensa, dicho) {
     ojo.hablar(piensa, dicho);
+    ultimoDicho = dicho;
+    if (!piensa && dicho && yaLeido !== dicho) decirEnVoz(dicho);
     if (piensa && dicho && !vivo?.trabaja) ojo.poner({ texto: `${dicho.slice(-160).replace(/\s+/g, " ")} ` }); // lo que dice gira a su alrededor
   } });
   const verCharla = () => {
@@ -558,15 +618,20 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     document.body.toggleAttribute("data-charla", se_ve);
     de("hablar").hidden = !dioses || gustos.voz === "nada";
     de("hablar").setAttribute("aria-pressed", se_ve);
-    if (!se_ve) return Promise.resolve();
+    ojo.dormir(pantalla === "informe" && !se_ve);
+    if (!se_ve) {
+      callarVoz();
+      return Promise.resolve();
+    }
     contarAdonde();
     return charla.sobre(sobre).catch(averia);
   };
   /* Adónde va lo que se le cuenta a quien piensa por él. */
   const contarAdonde = async () => {
     voces ??= (await pedir("voces").catch(() => ({}))).voces;
-    const { llega = "", falta = "" } = voces?.[gustos.voz] ?? {};
-    for (const [caja, texto, toca] of [["llega", llega, true], ["falta", falta, true], ["adonde", llega, FUERA.includes(gustos.voz)]]) {
+    const { llega = "", falta = "", llave: suya } = voces?.[gustos.voz] ?? {};
+    llave.poner(gustos.voz, suya, falta);
+    for (const [caja, texto, toca] of [["llega", llega, true], ["falta", falta, !suya], ["adonde", llega, FUERA.includes(gustos.voz)]]) {
       escribir(document.getElementById(caja), texto);
       document.getElementById(caja).hidden = !texto || !toca;
     }
@@ -584,14 +649,29 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
 
   // ---- informe ----
 
-  const cargarInforme = () => {
+  let viendoGrafo = false;
+  const ponerPagina = (src) => {
     const marco = de("pagina"), nuevo = marco.cloneNode(); // uno nuevo cada vez: así no se cuela en el historial
-    nuevo.src = abierto.informe;
+    nuevo.src = src;
     marco.replaceWith(nuevo);
+  };
+  const activarInforme = () => {
+    viendoGrafo = false;
+    de("ver-grafo").setAttribute("aria-pressed", false);
+    escribir(de("ver-grafo"), "Ver grafo");
+  };
+  const cargarInforme = () => {
+    activarInforme();
+    ponerPagina(abierto.informe);
   };
   const panel = Panel.montar({ de, crear, escribir, pedir, averia, alPulsar, gravedad, async alIr(fallo) {
     if (matchMedia("(max-width: 55rem)").matches) await cerrarPanel(); // ahí el panel tapa el informe
-    de("pagina").contentWindow.location.replace(`${abierto.informe}#fallo-${fallo}`);
+    if (viendoGrafo) {
+      activarInforme();
+      ponerPagina(`${abierto.informe}#fallo-${fallo}`);
+    } else {
+      de("pagina").contentWindow.location.replace(`${abierto.informe}#fallo-${fallo}`);
+    }
   } });
   const cerrarPanel = async () => {
     if (!panel.abierto) return;
@@ -599,15 +679,30 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     const este = abierto;
     if (await panel.cerrar() && este === abierto) cargarInforme(); // con lo que se ha marcado
   };
-  const abrirInforme = ({ id, informe, programa }) => {
+  const abrirInforme = ({ id, informe, grafo, programa }) => {
     panel.cerrar();
     de("repasar").setAttribute("aria-expanded", false);
-    [volverA, abierto, conCharla] = [pantalla, { id, informe, programa }, false];
+    [volverA, abierto, conCharla] = [pantalla, { id, informe, grafo, programa }, false];
     escribir(de("titulo-informe"), programa);
     cargarInforme();
     ir("informe");
     document.title = programa;
   };
+  alPulsar(de("ver-grafo"), () => {
+    viendoGrafo = !viendoGrafo;
+    de("ver-grafo").setAttribute("aria-pressed", viendoGrafo);
+    escribir(de("ver-grafo"), viendoGrafo ? "Ver informe" : "Ver grafo");
+    ponerPagina(viendoGrafo ? abierto.grafo ?? abierto.informe.replace("/informe/", "/grafo/") : abierto.informe);
+  });
+  for (const formato of ["sarif", "json", "csv"]) {
+    alPulsar(de(`exportar-${formato}`), async () => {
+      const { contenido, nombre: fichero, tipo } = await pedir(`exportar?${new URLSearchParams({ id: abierto.id, formato })}`);
+      const url = URL.createObjectURL(new Blob([contenido], { type: tipo }));
+      const enlace = crear("a", { href: url, download: fichero });
+      enlace.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
   alPulsar(de("repasar"), async () => {
     if (panel.abierto) return cerrarPanel();
     de("repasar").setAttribute("aria-expanded", true);
@@ -638,6 +733,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
     document.documentElement.dataset.aspecto = gustos.aspecto ?? "ascii";
     ojo.poner({ dios: mira, colores: colores(), letras: gustos.letras, aspecto: gustos.aspecto ?? "ascii", kratos: gustos.kratos ?? "joven", cinematica: gustos.cinematica ?? "tormenta", tormenta: gustos.tormenta });
     son.poner(gustos);
+    actualizarVoz();
     de("ojo").setAttribute("aria-label", gustos.aspecto === "render" ? `Retrato de ${dios.nombre}, renderizado en relieve y con un solo ojo vivo` : `Retrato de ${dios.nombre}, hecho de letras y con un solo ojo vivo`);
     escribir(de("quien"), dios.nombre);
     escribir(de("quien-habla"), dios.nombre);
@@ -685,6 +781,89 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
       lienzo.dataset.listo = cual;
     }
   };
+  /* La clave de quien piensa fuera. Se monta aparte del formulario porque no es un gusto: se guarda en otro sitio y no vuelve a la página. */
+  const llave = (() => {
+    const suelto = { autocomplete: "off", spellcheck: "false", autocapitalize: "none" };
+    const campo = (texto, control) => crear("label", { class: "campo" }, crear("span", null, texto), control);
+    const clave = crear("input", { type: "password", maxlength: 500, ...suelto }), direccion = crear("input", { type: "text", maxlength: 300, placeholder: "https://api.groq.com/openai/v1", ...suelto });
+    const guarda = crear("button", { type: "button" }, "Guardar y probar"), quita = crear("button", { type: "button" }, "Quitar la clave"), dice = crear("p", { role: "status" }), lista = crear("select");
+    const cajaDireccion = campo("Dirección", direccion), cajaLista = campo("Modelos que puedes usar", lista);
+    let voz = null, turno = 0; // de quién es la caja, y cuántas veces ha cambiado: lo que llegue tarde de otra no se enseña
+    de("llave").append(cajaDireccion, campo("Tu clave", clave), crear("div", { class: "acciones" }, guarda, quita), dice, cajaLista);
+
+    const contar = ({ puesta, donde }, falta) => {
+      const sitio = donde && crear("a", { href: `https://${donde}` }, donde);
+      if (puesta === "guardada") dice.replaceChildren("Tu clave está guardada en este equipo. Solo la puedes leer tú, y aquí no se vuelve a enseñar.");
+      else if (puesta) dice.replaceChildren("Usa la clave que tienes puesta en el sistema. Si pegas otra, usará esa.");
+      else if (sitio && falta) dice.replaceChildren("Falta tu clave. Se saca en ", sitio, ".");
+      else if (sitio) dice.replaceChildren("Ya puedes usarla sin pegar ninguna clave. Si prefieres una, se saca en ", sitio, ".");
+      else dice.replaceChildren("La clave solo hace falta si esa API la pide.");
+      dice.classList.toggle("destacado", Boolean(sitio && falta));
+    };
+    const poner = (cual, datos, falta) => {
+      de("llave").hidden = !datos;
+      mando.elements.modelo.placeholder = datos?.modelo || (cual === "compat" ? "El nombre del modelo" : "El suyo de siempre");
+      if (cual !== voz) { turno += 1; guarda.disabled = false; }
+      if (!datos) { voz = null; clave.value = ""; return; }
+      clave.placeholder = datos.puesta ? "••••••••" : "";
+      quita.hidden = !datos.guardado;
+      cajaDireccion.hidden = cual !== "compat";
+      if (cual === voz) return;
+      voz = cual;
+      clave.value = "";
+      direccion.value = datos.direccion;
+      cajaLista.hidden = true;
+      contar(datos, falta);
+    };
+    const fallar = (error) => { escribir(dice, error.message); dice.classList.add("destacado"); };
+    const releer = () => { voces = null; return contarAdonde(); };
+    alPulsar(guarda, async () => {
+      const esta = voz, este = turno, sigue = () => este === turno;
+      cajaLista.hidden = true;
+      dice.classList.remove("destacado");
+      escribir(dice, "Probando…");
+      try {
+        if (clave.value.trim() || esta === "compat") await pedir("llave", { voz: esta, clave: clave.value, direccion: direccion.value });
+        if (sigue()) clave.value = "";
+        await releer();
+        const { modelos } = await pedir("modelos", { voz: esta });
+        if (!sigue()) return;
+        escribir(dice, esta === "compat" ? "Esa API contesta. Elige su modelo." : "La clave funciona.");
+        lista.replaceChildren(crear("option", { value: "" }, "Elige uno, o deja el de siempre"), ...modelos.map((m) => crear("option", { value: m }, m)));
+        cajaLista.hidden = !modelos.length;
+      } catch (error) {
+        if (sigue()) fallar(error);
+      }
+    });
+    alPulsar(quita, async () => {
+      const este = turno;
+      try {
+        await pedir("llave", { voz, quitar: true });
+        await releer();
+      } catch (error) {
+        if (este === turno) fallar(error);
+        return;
+      }
+      if (este !== turno) return;
+      const { llave: queda = {}, falta } = voces?.[voz] ?? {};
+      cajaLista.hidden = true;
+      clave.value = "";
+      direccion.value = queda.direccion ?? "";
+      contar(queda, falta);
+      clave.focus(); // el botón que se acaba de pulsar ya no está
+    });
+    lista.addEventListener("change", () => {
+      mando.elements.modelo.value = lista.value;
+      mando.elements.modelo.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    for (const control of [clave, direccion]) control.addEventListener("keydown", (suceso) => { // Intro guarda la clave: no lanza la intro del programa
+      if (suceso.key !== "Enter") return;
+      suceso.preventDefault();
+      guarda.click();
+    });
+    return { poner };
+  })();
+
   const muestra = () => crear("i", { class: "muestra", "aria-hidden": "true" });
   const llenarPanteon = () => {
     if (de("panteon").children.length > 1 || !dioses) return;
@@ -727,6 +906,7 @@ addEventListener("load", async () => { // y no antes: WebKit no espera a los est
 
   mando.addEventListener("input", ({ target }) => {
     const { name, type, value } = target;
+    if (!name) return; // la clave va por su lado
     averia();
     escribir(de("como-venia"), "Dejarlo todo como venía");
     probar({ [name]: type === "checkbox" ? target.checked : type === "range" ? Number(value) : value, ...(name === "voz" && { modelo: "" }) });

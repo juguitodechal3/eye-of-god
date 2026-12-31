@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 from ojodedios import externas
@@ -416,6 +417,75 @@ class Windows(ConServicios):
         hallazgos = self.con_programas({"enum4linux-ng": falso}, microsoft_ds=un_smb(firma=True))
         self.assertEqual(set(self.ficha["usuarios"]), {"Administrator", "ares"})
         self.assertEqual(set(hallazgos), {"smb-anonimo", "posible-contrasena"})
+
+    def netexec(self, *dichos, invitado=(), ayuda="--shares --no-write-check --no-admin-check --no-progress"):
+        """Contesta con el formato de NetExec 1.5 y apunta con qué lo llaman y dónde guarda sus cosas."""
+        self.llamadas = carpeta_temporal(self) / "llamadas"
+
+        def pintar(dichos):
+            return "\n".join(f"{'SMB':<24} {'127.0.0.1':<15} {'445':<6} {'DC01':<16} {d}" for d in dichos)
+        return f"""echo "$NXC_PATH|$*" >> {shlex.quote(str(self.llamadas))}
+case "$*" in *--help*) echo "{ayuda}"; exit;; *guest*) cat <<'FIN'
+{pintar(invitado)}
+FIN
+exit;; esac
+cat <<'FIN'
+[*] Initializing SMB protocol database
+{pintar(dichos)}
+FIN"""
+
+    def ordenes(self):
+        return [orden for _, orden in (l.split("|", 1) for l in self.llamadas.read_text().splitlines()) if "--help" not in orden]
+
+    CARPETAS = ("[*] Enumerated shares", f"{'Share':<15} {'Permissions':<15} {'Type':<10} Remark", f"{'-----':<15} {'-----------':<15} {'----':<10} ------", f"{'ADMIN$':<15} {'':<15} {'DISKTREE':<10} READ only for admins",
+                f"{'IPC$':<15} {'READ':<15} {'IPC':<10} Remote IPC", f"{'Copias de seguridad':<15} {'READ':<15} {'DISKTREE':<10} ", f"{'Mis datos':<15} {'READ,WRITE (SUBDIR)':<15} {'DISKTREE':<10} De todos")
+    GENTE = (f"{'-Username-':<30}{'-Last PW Set-':<20}{'-BadPW-':<8}{'-Description-':<60}", f"{'Administrator':<30}{'2026-01-02 03:04:05':<20}{0:<8}Built-in account ", f"{'ares':<30}{'<never>':<20}{3:<8}pass: Guerra!1 ",
+             "[*] Enumerated 2 local users: DC01", "[+] Enumerated local groups", "544 - Administrators", "[+] Dumping password info for domain: OLIMPO", "Minimum password length: 7", "", "Password Complexity Flags: 000000", "\tDomain Password Complex: 0", "Account Lockout Threshold: None")
+
+    def test_lo_que_ensena_netexec_sin_cuenta(self):
+        hallazgos = self.con_programas({"netexec": self.netexec("[*] Windows Server 2022 (name:DC01) (domain:olimpo.htb)", "[+] olimpo.htb\\: ", *self.CARPETAS, *self.GENTE)}, microsoft_ds=un_smb(firma=True))
+        self.assertEqual({c["nombre"]: c["permiso"] for c in self.ficha["carpetas"]}, {"ADMIN$": "sin acceso", "IPC$": "lectura", "Copias de seguridad": "lectura", "Mis datos": "lectura y escritura"})
+        self.assertEqual(set(self.ficha["usuarios"]), {"Administrator", "ares"})
+        self.assertEqual(self.ficha["apuntes"]["Grupos"], ["Administrators"])
+        self.assertIn("Minimum password length: 7", self.ficha["apuntes"]["Política de contraseñas"])
+        self.assertEqual(set(hallazgos), {"smb-anonimo", "carpeta-compartida", "posible-contrasena"})
+        self.assertEqual(hallazgos["carpeta-compartida"].severidad, "alta")
+
+    def test_netexec_solo_mira_y_no_prueba_contrasenas(self):
+        self.con_programas({"netexec": self.netexec("[-] olimpo.htb\\: STATUS_ACCESS_DENIED")}, microsoft_ds=un_smb(firma=True))
+        lineas = [l.split("|", 1) for l in self.llamadas.read_text().splitlines()]
+        self.assertEqual(len(self.ordenes()), 2)  # sin decir quién se es, y como invitado
+        for casa, orden in lineas:
+            self.assertTrue(orden.startswith("smb "))
+            self.assertNotRegex(orden, r"--(?:rid-brute|sam|lsa|ntds|dpapi|laps|put-file|get-file|file-write-check|taskkill|spider)|(?:^| )-[xXMH](?: |$)")
+            self.assertFalse(Path(casa).exists())  # lo que guarda se borra: no toca la carpeta de quien lo usa
+            self.assertNotEqual(casa, str(Path.home() / ".nxc"))
+
+    def test_netexec_nunca_deja_ficheros_en_las_carpetas(self):
+        """Hasta la 1.5 crea uno en cada carpeta para ver si puede, salvo con --no-write-check. En las nuevas solo si se le pide."""
+        for ayuda, van in (("--shares --no-write-check", (True, True)), ("--shares --file-write-check", (True, False)), ("--shares", (False, False))):
+            with self.subTest(ayuda):
+                self.con_programas({"netexec": self.netexec("[-] nada", ayuda=ayuda)}, microsoft_ds=un_smb(firma=True))
+                for orden in self.ordenes():
+                    self.assertEqual(("--shares" in orden, "--no-write-check" in orden), van)
+                self.assertEqual(any("netexec" in n for n in self.ctx.estado.notas), not van[0])
+
+    def test_el_invitado_completa_lo_que_no_se_ve_sin_cuenta(self):
+        cerradas = [c.replace("READ,WRITE (SUBDIR)", " " * 15).replace("READ           ", " " * 15) for c in self.CARPETAS]
+        hallazgos = self.con_programas({"netexec": self.netexec(*cerradas, *self.GENTE[6:], invitado=self.CARPETAS)}, microsoft_ds=un_smb(firma=True))
+        self.assertEqual({c["nombre"]: c["permiso"] for c in self.ficha["carpetas"]}["Mis datos"], "lectura y escritura")
+        self.assertIn("invitado", hallazgos["carpeta-compartida"].descripcion)
+        self.assertIn("Minimum password length: 7", self.ficha["apuntes"]["Política de contraseñas"])
+
+    def test_lo_que_ya_han_dicho_otros_no_se_repite(self):
+        smbmap = "printf '\\tCopias      \\tREAD ONLY\\t\\n'"
+        self.con_programas({"smbmap": smbmap, "netexec": self.netexec(*self.CARPETAS)}, microsoft_ds=un_smb(firma=True))
+        self.assertEqual([h.parametro for h in self.ctx.estado.hallazgos.values() if h.tipo == "carpeta-compartida"], ["smbmap"])
+
+    def test_si_netexec_esta_roto_se_dice(self):
+        roto = "echo \"  File 'smb.py', line 9\nModuleNotFoundError: No module named 'nxc.helpers.path'\" >&2; exit 1"
+        self.con_programas({"netexec": roto}, microsoft_ds=un_smb(firma=True))
+        self.assertTrue(any("netexec" in n and "nxc.helpers.path" in n for n in self.ctx.estado.notas), self.ctx.estado.notas)
 
     def con_programas(self, programas, **puertos):
         """Pone en el PATH estos programas de mentira, y ninguno más de los que usa la fase."""
