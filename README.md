@@ -4,6 +4,20 @@ Reconocimiento completo de tus objetivos y detección de vulnerabilidades. Escri
 
 Úsalo solo con objetivos tuyos o para los que tengas permiso. Antes de empezar te pregunta de dónde sale ese permiso, y ninguna petición a un objetivo se sale de lo que has escrito, ni siquiera siguiendo una redirección.
 
+## Cómo se ve
+
+| Inicio (modo 3D WebGL 4K) | Inicio (modo ASCII clásico) |
+|---|---|
+| ![Ventana principal en modo 3D WebGL](capturas/inicio-3d.png) | ![Ventana principal en modo ASCII](capturas/inicio-ascii.png) |
+
+| Personalizar (Panteón y paletas) | Informe y panel Repasar |
+|---|---|
+| ![Menú Personalizar con los 8 dioses](capturas/personalizar-3d.png) | ![Informe HTML con el panel Repasar y filtros](capturas/informe-panel.png) |
+
+| Grafo interactivo de ataque |
+|---|
+| ![Grafo de ataque con ruta crítica resaltada](capturas/grafo-ataque.png) |
+
 ## Empezar
 
 Hace falta Python 3.12 o posterior en Linux. Para ponerlo en el menú de tu escritorio:
